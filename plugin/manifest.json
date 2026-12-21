@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "nishant.eyecare",
+  "name": "Omarchy EyeCare",
+  "version": "1.0.0",
+  "author": "nishant",
+  "license": "MIT",
+  "description": "Smart 20-20-20 eye health & screen break manager with multi-monitor break overlay, MPRIS media pause/resume, idle/lock awareness, and analytics.",
+  "kinds": [
+    "service",
+    "overlay",
+    "bar-widget"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "service": "Service.qml",
+    "overlay": "Dashboard.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "EyeCare",
+    "description": "20-20-20 eye break countdown, status indicator, and quick menu",
+    "category": "Health",
+    "aliases": [
+      "eyecare",
+      "eye-health",
+      "20-20-20"
+    ],
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "schema": []
+  }
+}

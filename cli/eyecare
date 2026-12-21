@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""Command-line interface for Omarchy EyeCare."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+UNIT_NAME = "omarchy-eyecare.service"
+PLUGIN_ID = "nishant.eyecare"
+
+
+def _socket_path() -> Path:
+    rt = os.environ.get("XDG_RUNTIME_DIR")
+    if rt and os.path.isdir(rt):
+        return Path(rt) / "omarchy-eyecare.sock"
+    return Path(f"/tmp/omarchy-eyecare-{os.getuid()}") / "omarchy-eyecare.sock"
+
+
+def _rpc(cmd: str, args: dict[str, Any] | None = None, timeout: float = 4.0) -> dict[str, Any]:
+    sock_path = _socket_path()
+    if not sock_path.exists():
+        raise RuntimeError("Omarchy EyeCare daemon is not running (start with: eyecare start)")
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        s.connect(str(sock_path))
+        payload = json.dumps({"cmd": cmd, "args": args or {}}) + "\n"
+        s.sendall(payload.encode("utf-8"))
+        buf = bytearray()
+        while b"\n" not in buf:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            buf.extend(chunk)
+        line = buf.split(b"\n", 1)[0].decode("utf-8", errors="replace")
+        resp = json.loads(line)
+        if not resp.get("ok"):
+            raise RuntimeError(str(resp.get("error", "command failed")))
+        return resp["data"]
+    finally:
+        s.close()
+
+
+def _fmt_dur(sec: int) -> str:
+    sec = max(0, int(sec))
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    if h > 0:
+        return f"{h}h {m:02d}m {s:02d}s"
+    return f"{m:02d}:{s:02d}"
+
+
+def _watch() -> int:
+    """Stream live newline-delimited JSON state updates from the daemon socket."""
+    sock_path = _socket_path()
+    backoff = 0.5
+    while True:
+        try:
+            if not sock_path.exists():
+                time.sleep(min(3.0, backoff))
+                backoff = min(3.0, backoff * 1.4)
+                continue
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(10.0)
+            s.connect(str(sock_path))
+            s.sendall((json.dumps({"cmd": "subscribe"}) + "\n").encode("utf-8"))
+            backoff = 0.5
+            fh = s.makefile("r", encoding="utf-8", errors="replace")
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                sys.stdout.write(line + "\n")
+                sys.stdout.flush()
+            fh.close()
+            s.close()
+        except KeyboardInterrupt:
+            return 0
+        except Exception:
+            time.sleep(min(3.0, backoff))
+            backoff = min(3.0, backoff * 1.4)
+
+
+def _summon(tab: str) -> int:
+    if not shutil.which("omarchy-shell"):
+        print("eyecare: omarchy-shell not found on PATH", file=sys.stderr)
+        return 1
+    payload = json.dumps({"tab": tab})
+    proc = subprocess.run(["omarchy-shell", "shell", "summon", PLUGIN_ID, payload], check=False)
+    return proc.returncode
+
+
+def _systemctl(action: str) -> int:
+    proc = subprocess.run(["systemctl", "--user", action, UNIT_NAME], check=False)
+    return proc.returncode
+
+
+def _uninstall(purge: bool) -> int:
+    script = Path.home() / ".local" / "share" / "omarchy-eyecare" / "app" / "uninstall.sh"
+    if not script.is_file():
+        print("eyecare: uninstall.sh not found", file=sys.stderr)
+        return 1
+    cmd = ["bash", str(script)]
+    if purge:
+        cmd.append("--purge")
+    return subprocess.run(cmd, check=False).returncode
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 2 or argv[1] in ("-h", "--help", "help"):
+        print(
+            """Usage: eyecare <command> [args]
+
+Service:
+  start                Start the EyeCare background service
+  stop                 Stop the EyeCare background service
+  restart              Restart the EyeCare background service
+  status [--json]      Show live EyeCare timer and statistics
+
+Interface:
+  dashboard            Open the Omarchy EyeCare dashboard
+  analytics            Open the Analytics tab
+  settings             Open the Settings tab
+
+Controls:
+  break                Start an eye break immediately
+  pause                Pause monitoring
+  resume               Resume monitoring
+  toggle-pause         Toggle pause/resume
+  skip                 Skip current or next break
+  postpone [seconds]   Postpone break (flexible mode)
+  restart-timer        Restart the work countdown
+  media                List detected MPRIS media sessions
+  media-pause          Pause active media now (MPRIS + optional mute fallback)
+  media-resume         Resume/unmute media paused by EyeCare
+  media-toggle <bus>   Toggle play/pause for one MPRIS player
+  test-notification    Send a test desktop notification & sound cue
+  analytics [--json] [--range today|yesterday|7d|30d|custom] [--start D] [--end D]
+  set-json <json>      Merge JSON settings patch
+  reset-today          Reset today's statistics
+  clear-history        Delete all historical statistics
+  watch                Stream state updates (used by QML service)
+  uninstall [--purge]  Remove Omarchy EyeCare cleanly"""
+        )
+        return 0
+
+    cmd = argv[1].lower()
+    rest = argv[2:]
+
+    try:
+        if cmd == "start":
+            return _systemctl("start")
+        if cmd == "stop":
+            return _systemctl("stop")
+        if cmd == "restart":
+            return _systemctl("restart")
+        if cmd == "watch":
+            return _watch()
+        if cmd == "dashboard":
+            return _summon("today")
+        if cmd == "analytics" and "--json" not in rest and "--range" not in rest:
+            return _summon("analytics")
+        if cmd == "settings":
+            return _summon("settings")
+        if cmd == "uninstall":
+            return _uninstall("--purge" in rest)
+
+        if cmd == "status":
+            data = _rpc("status")
+            if "--json" in rest:
+                print(json.dumps(data, indent=2))
+            else:
+                t = data.get("today", {})
+                print(f"Omarchy EyeCare — {data['phase'].upper()}")
+                print(f"  Next break : {_fmt_dur(data['work_remaining'])} (work {data['work_total']//60}m / break {data['break_total']}s, mode: {data['break_mode']})")
+                print(f"  Today      : {t.get('completed_breaks', 0)}/{t.get('daily_goal', 15)} breaks · {t.get('compliance', 0)}% compliance · {_fmt_dur(t.get('total_work_time', 0))} work")
+                print(f"  Status     : {t.get('health_status', 'No Activity')}")
+            return 0
+
+        if cmd == "break":
+            data = _rpc("break", {"type": "manual", "force_overlay": True})
+            print(f"Break started ({data['break_total']}s).")
+            return 0
+        if cmd == "pause":
+            _rpc("pause")
+            print("Monitoring paused.")
+            return 0
+        if cmd == "resume":
+            _rpc("resume")
+            print("Monitoring resumed.")
+            return 0
+        if cmd == "toggle-pause":
+            data = _rpc("toggle_pause")
+            print("Paused." if data.get("manual_paused") else "Resumed.")
+            return 0
+        if cmd == "skip":
+            _rpc("skip")
+            print("Break skipped.")
+            return 0
+        if cmd == "postpone":
+            sec = int(rest[0]) if rest else None
+            _rpc("postpone", {"seconds": sec} if sec is not None else {})
+            print("Break postponed.")
+            return 0
+        if cmd == "extend-break":
+            sec = int(rest[0]) if rest else 20
+            _rpc("extend_break", {"seconds": sec})
+            print(f"Break adjusted by {sec:+d}s.")
+            return 0
+        if cmd == "restart-timer":
+            _rpc("restart_timer")
+            print("Work timer restarted.")
+            return 0
+        if cmd == "idle-on":
+            _rpc("idle", {"idle": True})
+            return 0
+        if cmd == "idle-off":
+            _rpc("idle", {"idle": False})
+            return 0
+        if cmd == "reset-today":
+            _rpc("reset_today")
+            print("Today's statistics reset.")
+            return 0
+        if cmd == "clear-history":
+            _rpc("clear_history")
+            print("All history cleared.")
+            return 0
+        if cmd == "media":
+            players = _rpc("media")
+            print(json.dumps(players, indent=2))
+            return 0
+        if cmd == "media-pause":
+            res = _rpc("media_pause")
+            print(json.dumps(res))
+            return 0
+        if cmd == "media-resume":
+            res = _rpc("media_resume")
+            print(json.dumps(res))
+            return 0
+        if cmd == "media-toggle":
+            if not rest:
+                raise RuntimeError("usage: eyecare media-toggle <bus_name>")
+            res = _rpc("media_toggle_player", {"bus_name": rest[0]})
+            print(json.dumps(res))
+            return 0 if res.get("ok") else 1
+        if cmd == "test-notification":
+            res = _rpc("test_notification")
+            print("Notification sent." if res.get("sent") else "Notification failed.")
+            return 0 if res.get("sent") else 1
+        if cmd == "set-json":
+            if not rest:
+                raise RuntimeError("usage: eyecare set-json '<json>'")
+            patch = json.loads(rest[0])
+            data = _rpc("settings", patch)
+            print(json.dumps(data["settings"], indent=2))
+            return 0
+        if cmd == "analytics":
+            rn = "7d"
+            start_iso = ""
+            end_iso = ""
+            i = 0
+            while i < len(rest):
+                if rest[i] == "--range" and i + 1 < len(rest):
+                    rn = rest[i + 1]
+                    i += 2
+                elif rest[i] == "--start" and i + 1 < len(rest):
+                    start_iso = rest[i + 1]
+                    i += 2
+                elif rest[i] == "--end" and i + 1 < len(rest):
+                    end_iso = rest[i + 1]
+                    i += 2
+                else:
+                    i += 1
+            data = _rpc("analytics", {"range": rn, "start": start_iso, "end": end_iso})
+            print(json.dumps(data, indent=2))
+            return 0
+
+        print(f"eyecare: unknown command '{cmd}'", file=sys.stderr)
+        return 2
+    except Exception as exc:
+        print(f"eyecare: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

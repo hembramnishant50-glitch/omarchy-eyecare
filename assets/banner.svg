@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="Omarchy EyeCare — Work Better. Rest Your Eyes.">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#141625"/>
+      <stop offset="50%" stop-color="#1a1b26"/>
+      <stop offset="100%" stop-color="#121824"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="18%" cy="22%" r="52%">
+      <stop offset="0%" stop-color="#7aa2f7" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#7aa2f7" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="84%" cy="76%" r="48%">
+      <stop offset="0%" stop-color="#78d99c" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#78d99c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="arc" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7aa2f7"/>
+      <stop offset="100%" stop-color="#ad8ee6"/>
+    </linearGradient>
+    <linearGradient id="titleGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f2f4ff"/>
+      <stop offset="100%" stop-color="#b9ccff"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1200" height="320" rx="22" fill="url(#bg)"/>
+  <rect width="1200" height="320" rx="22" fill="url(#glowA)"/>
+  <rect width="1200" height="320" rx="22" fill="url(#glowB)"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="318.5" rx="21.25" fill="none" stroke="#7aa2f7" stroke-opacity="0.28" stroke-width="1.5"/>
+
+  <!-- Decorative Breathing Orb (Right) -->
+  <g transform="translate(985,160)">
+    <circle r="108" fill="#7aa2f7" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+    <circle r="86" fill="#7aa2f7" fill-opacity="0.09"/>
+    <circle r="68" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.16" stroke-width="1.2"/>
+    <circle r="68" fill="none" stroke="url(#arc)" stroke-width="4" stroke-linecap="round"
+            stroke-dasharray="285 430" transform="rotate(-90)"/>
+    <circle cx="0" cy="-68" r="7" fill="#7aa2f7" fill-opacity="0.35"/>
+    <circle cx="0" cy="-68" r="3.4" fill="#ffffff"/>
+    <!-- Subtle Eye Icon -->
+    <g transform="translate(0,-14)" fill="none" stroke="#dfe6ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M-16 0 C-10 -10, 10 -10, 16 0 C10 10, -10 10, -16 0 Z"/>
+      <circle cx="0" cy="0" r="4.5" fill="#dfe6ff" fill-opacity="0.9"/>
+    </g>
+    <!-- Countdown -->
+    <text y="20" text-anchor="middle" fill="#ffffff" font-family="'JetBrains Mono','Fira Code',monospace" font-size="24" font-weight="600" letter-spacing="1.5">00:20</text>
+    <text y="39" text-anchor="middle" fill="#c0caf5" fill-opacity="0.65" font-family="'Inter','Segoe UI',sans-serif" font-size="10" letter-spacing="2">BREATHE IN</text>
+    <!-- Orbit Dots -->
+    <circle cx="96" cy="-16" r="2.2" fill="#7aa2f7" fill-opacity="0.7"/>
+    <circle cx="-88" cy="36" r="1.8" fill="#ffffff" fill-opacity="0.35"/>
+    <circle cx="-42" cy="-86" r="2.4" fill="#ad8ee6" fill-opacity="0.65"/>
+    <circle cx="52" cy="80" r="2" fill="#78d99c" fill-opacity="0.65"/>
+  </g>
+
+  <!-- Pill Badge -->
+  <g transform="translate(76,74)">
+    <rect width="194" height="28" rx="14" fill="#7aa2f7" fill-opacity="0.16" stroke="#7aa2f7" stroke-opacity="0.45" stroke-width="1"/>
+    <circle cx="16" cy="14" r="3.5" fill="#7aa2f7"/>
+    <text x="29" y="18.5" fill="#b9ccff" font-family="'JetBrains Mono','Fira Code',monospace" font-size="11" font-weight="600" letter-spacing="1.2">OMARCHY · HYPRLAND</text>
+  </g>
+
+  <!-- Main Title -->
+  <text x="76" y="164" fill="url(#titleGrad)" font-family="'Georgia','Liberation Serif',serif" font-size="58" font-style="italic" font-weight="700">Omarchy EyeCare</text>
+
+  <!-- Tagline -->
+  <text x="78" y="206" fill="#c0caf5" font-family="'Inter','Adwaita Sans','Segoe UI',sans-serif" font-size="21" font-weight="400" letter-spacing="0.4">Work Better. Rest Your Eyes.</text>
+
+  <!-- Quiet Meta Line -->
+  <text x="78" y="246" fill="#8b96bd" font-family="'JetBrains Mono','Fira Code',monospace" font-size="12" letter-spacing="0.6">20m focus  ·  20s rest  ·  MPRIS media pause  ·  GPU-blurred break orb  ·  SQLite stats</text>
+</svg>
