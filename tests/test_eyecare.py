@@ -264,6 +264,188 @@ class TestMediaController(unittest.TestCase):
         self.assertEqual(mute.actions, [("10", True), ("10", False)])
         self.assertEqual(mpris.play_calls, [])
 
+    def test_repeated_pause_does_not_leak_muted_streams(self) -> None:
+        class StatefulMuteBackend:
+            def __init__(self):
+                self.streams = [
+                    {
+                        "id": "20",
+                        "name": "Google Chrome",
+                        "app_name": "Google Chrome",
+                        "restore_id": "sink-input-by-application-name:Google Chrome",
+                        "binary": "chrome",
+                        "muted": False,
+                        "corked": False,
+                    }
+                ]
+                self.actions: list[tuple[str, bool]] = []
+
+            def list_streams(self):
+                return list(self.streams)
+
+            def set_mute(self, sid: str, muted: bool) -> bool:
+                self.actions.append((sid, muted))
+                for s in self.streams:
+                    if s["id"] == sid:
+                        s["muted"] = muted
+                return True
+
+        mpris = FakeMprisBackend({})
+        mute = StatefulMuteBackend()
+        mc = MediaController(mpris, mute_backend=mute, sleep_fn=lambda _s: None, verify_timeout=0.0)
+        first = mc.pause_active(mute_fallback=True)
+        second = mc.pause_active(mute_fallback=True)
+        self.assertEqual(first, ["Google Chrome (muted)"])
+        self.assertEqual(second, ["Google Chrome (muted)"])
+        self.assertEqual(mute.actions, [("20", True)])
+
+        mc.resume_paused()
+        self.assertFalse(mute.streams[0]["muted"])
+        self.assertEqual(mute.actions, [("20", True), ("20", False)])
+
+    def test_persisted_mute_recovers_after_crash_and_reused_id(self) -> None:
+        class StatefulMuteBackend:
+            def __init__(self, streams):
+                self.streams = streams
+                self.actions: list[tuple[str, bool]] = []
+
+            def list_streams(self):
+                return list(self.streams)
+
+            def set_mute(self, sid: str, muted: bool) -> bool:
+                self.actions.append((sid, muted))
+                for s in self.streams:
+                    if s["id"] == sid:
+                        s["muted"] = muted
+                return True
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / "muted_streams.json"
+            mute1 = StatefulMuteBackend(
+                [
+                    {
+                        "id": "42",
+                        "name": "Google Chrome",
+                        "app_name": "Google Chrome",
+                        "restore_id": "sink-input-by-application-name:Google Chrome",
+                        "binary": "chrome",
+                        "muted": False,
+                        "corked": False,
+                    }
+                ]
+            )
+            mc1 = MediaController(FakeMprisBackend({}), mute_backend=mute1, muted_state_file=state_file, sleep_fn=lambda _s: None, verify_timeout=0.0)
+            mc1.pause_active(mute_fallback=True)
+            self.assertTrue(state_file.is_file())
+            self.assertTrue(mute1.streams[0]["muted"])
+
+            # Simulate crash + reboot where numeric ID 42 was reused by VLC (muted manually)
+            # and Chrome reopened later on ID 99 still muted by WirePlumber.
+            mute2 = StatefulMuteBackend(
+                [
+                    {
+                        "id": "42",
+                        "name": "VLC",
+                        "app_name": "VLC",
+                        "restore_id": "sink-input-by-application-name:VLC",
+                        "binary": "vlc",
+                        "muted": True,
+                        "corked": False,
+                    },
+                    {
+                        "id": "99",
+                        "name": "Google Chrome",
+                        "app_name": "Google Chrome",
+                        "restore_id": "sink-input-by-application-name:Google Chrome",
+                        "binary": "chrome",
+                        "muted": True,
+                        "corked": False,
+                    },
+                ]
+            )
+            mc2 = MediaController(FakeMprisBackend({}), mute_backend=mute2, muted_state_file=state_file, sleep_fn=lambda _s: None, verify_timeout=0.0)
+            recovered = mc2.recover_muted_streams()
+            self.assertEqual(recovered, ["Google Chrome"])
+            self.assertTrue(mute2.streams[0]["muted"])   # VLC untouched!
+            self.assertFalse(mute2.streams[1]["muted"])  # Chrome unmuted!
+            self.assertFalse(state_file.exists())        # State file cleaned up!
+
+    def test_persisted_mute_waits_for_closed_app_then_drops_if_already_unmuted(self) -> None:
+        class StatefulMuteBackend:
+            def __init__(self):
+                self.streams: list[dict[str, Any]] = [
+                    {
+                        "id": "55",
+                        "name": "Google Chrome",
+                        "app_name": "Google Chrome",
+                        "restore_id": "sink-input-by-application-name:Google Chrome",
+                        "binary": "chrome",
+                        "muted": False,
+                        "corked": False,
+                    }
+                ]
+                self.actions: list[tuple[str, bool]] = []
+
+            def list_streams(self):
+                return list(self.streams)
+
+            def set_mute(self, sid: str, muted: bool) -> bool:
+                self.actions.append((sid, muted))
+                for s in self.streams:
+                    if s["id"] == sid:
+                        s["muted"] = muted
+                return True
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / "muted_streams.json"
+            mute = StatefulMuteBackend()
+            mc = MediaController(FakeMprisBackend({}), mute_backend=mute, muted_state_file=state_file, sleep_fn=lambda _s: None, verify_timeout=0.0)
+            mc.pause_active(mute_fallback=True)
+            # Chrome closes during break
+            mute.streams.clear()
+            mc.resume_paused()
+            self.assertTrue(mc.has_pending_unmute)
+            self.assertTrue(state_file.is_file())
+
+            # User already unmuted Chrome externally before reopening
+            mute.streams.append(
+                {
+                    "id": "77",
+                    "name": "Google Chrome",
+                    "app_name": "Google Chrome",
+                    "restore_id": "sink-input-by-application-name:Google Chrome",
+                    "binary": "chrome",
+                    "muted": False,
+                    "corked": False,
+                }
+            )
+            mc.recover_muted_streams()
+            self.assertFalse(mc.has_pending_unmute)
+            self.assertFalse(state_file.exists())
+            self.assertEqual(mute.actions, [("55", True)])
+
+    def test_short_mpris_name_does_not_skip_unrelated_stream(self) -> None:
+        class FakeMuteBackend:
+            def __init__(self):
+                self.streams = [
+                    {"id": "1", "name": "Google Chrome", "app_name": "Google Chrome", "muted": False, "corked": False}
+                ]
+                self.actions: list[tuple[str, bool]] = []
+
+            def list_streams(self):
+                return self.streams
+
+            def set_mute(self, sid: str, muted: bool) -> bool:
+                self.actions.append((sid, muted))
+                return True
+
+        mpris = FakeMprisBackend({"org.mpris.MediaPlayer2.x": ("e", "Paused")})
+        mute = FakeMuteBackend()
+        mc = MediaController(mpris, mute_backend=mute, sleep_fn=lambda _s: None, verify_timeout=0.0)
+        paused = mc.pause_active(mute_fallback=True)
+        self.assertEqual(paused, ["Google Chrome (muted)"])
+        self.assertEqual(mute.actions, [("1", True)])
+
 
 class TestEngineAndStats(EyeCareTestBase):
     def test_default_20_20_20_cycle_and_media(self) -> None:
@@ -322,6 +504,14 @@ class TestEngineAndStats(EyeCareTestBase):
         self.assertEqual(self.engine.phase, "working")
         self.assertEqual(int(self.engine.work_remaining), 180)
         self.assertEqual(self.mpris.players["org.mpris.MediaPlayer2.spotify"][1], "Playing")
+
+    def test_skip_and_pause_respect_auto_resume_media_false(self) -> None:
+        self.engine.update_settings({"auto_resume_media": False})
+        self.engine.start_break("manual", force_overlay=True)
+        self.assertEqual(self.mpris.players["org.mpris.MediaPlayer2.spotify"][1], "Paused")
+        self.engine.skip_break()
+        self.assertEqual(self.mpris.players["org.mpris.MediaPlayer2.spotify"][1], "Paused")
+        self.assertEqual(self.mpris.play_calls, [])
 
     def test_extend_and_shrink_active_break(self) -> None:
         self.engine.start_break("manual", force_overlay=True)

@@ -9,14 +9,17 @@ muted when the break finishes.
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import re
 import shutil
 import subprocess
 import time
+from pathlib import Path
 from typing import Any, Protocol
 
-from .config import sanitize_text
+from .config import atomic_write_json, sanitize_text
 
 log = logging.getLogger("eyecare.media")
 
@@ -34,6 +37,8 @@ EXCLUDED_STREAM_APPS = {
     "canberra-gtk-play",
     "speech-dispatcher",
 }
+
+GENERIC_STREAM_NAMES = {"audio", "playback", "playback stream", "output"}
 
 
 class MprisBackend(Protocol):
@@ -142,6 +147,9 @@ class PactlMuteBackend:
     def list_streams(self) -> list[dict[str, Any]]:
         if not self._pactl:
             return []
+        env = dict(os.environ)
+        env["LC_ALL"] = "C"
+        env["LANG"] = "C"
         try:
             proc = subprocess.run(
                 [self._pactl, "list", "sink-inputs"],
@@ -149,6 +157,7 @@ class PactlMuteBackend:
                 text=True,
                 timeout=2,
                 check=False,
+                env=env,
             )
             if proc.returncode != 0:
                 return []
@@ -163,7 +172,15 @@ class PactlMuteBackend:
             if m:
                 if current is not None:
                     streams.append(current)
-                current = {"id": m.group(1), "name": "", "muted": False, "corked": False}
+                current = {
+                    "id": m.group(1),
+                    "name": "",
+                    "app_name": "",
+                    "restore_id": "",
+                    "binary": "",
+                    "muted": False,
+                    "corked": False,
+                }
                 continue
             if current is None:
                 continue
@@ -173,11 +190,18 @@ class PactlMuteBackend:
             elif s.startswith("Corked:"):
                 current["corked"] = s.split(":", 1)[1].strip().lower() == "yes"
             elif s.startswith("application.name ="):
-                val = s.split("=", 1)[1].strip().strip('"')
-                current["name"] = sanitize_text(val, 64)
+                val = sanitize_text(s.split("=", 1)[1].strip().strip('"'), 64)
+                current["app_name"] = val
+                current["name"] = val
             elif not current["name"] and s.startswith("media.name ="):
-                val = s.split("=", 1)[1].strip().strip('"')
-                current["name"] = sanitize_text(val, 64)
+                val = sanitize_text(s.split("=", 1)[1].strip().strip('"'), 64)
+                current["name"] = val
+            elif s.startswith("module-stream-restore.id ="):
+                val = sanitize_text(s.split("=", 1)[1].strip().strip('"'), 160)
+                current["restore_id"] = val
+            elif s.startswith("application.process.binary ="):
+                val = sanitize_text(s.split("=", 1)[1].strip().strip('"'), 64)
+                current["binary"] = val
         if current is not None:
             streams.append(current)
         return streams
@@ -199,6 +223,28 @@ class PactlMuteBackend:
             return False
 
 
+def _stream_identity_matches(stream: dict[str, Any], rec: dict[str, Any], *, strict_name: bool = True) -> bool:
+    """Return True if a live sink-input matches a saved muted-stream record."""
+    s_rid = str(stream.get("restore_id") or "").strip().lower()
+    r_rid = str(rec.get("restore_id") or "").strip().lower()
+    if s_rid and r_rid:
+        return s_rid == r_rid
+
+    s_name = str(stream.get("app_name") or stream.get("name") or "").strip().lower()
+    r_name = str(rec.get("app_name") or rec.get("name") or "").strip().lower()
+    if s_name and r_name:
+        if strict_name and r_name in GENERIC_STREAM_NAMES:
+            return False
+        if len(r_name) >= 3 and s_name == r_name:
+            return True
+
+    s_bin = str(stream.get("binary") or "").strip().lower()
+    r_bin = str(rec.get("binary") or "").strip().lower()
+    if s_bin and r_bin and not r_rid:
+        return s_bin == r_bin
+    return False
+
+
 class MediaController:
     """Tracks media paused/muted by EyeCare and restores only valid sessions."""
 
@@ -210,6 +256,7 @@ class MediaController:
         sleep_fn=None,
         verify_timeout: float = 0.45,
         grace_seconds: float = 2.0,
+        muted_state_file: Path | None = None,
     ):
         self.backend: MprisBackend = backend or DbusMprisBackend()
         self.mute_backend: AudioMuteBackend = mute_backend or PactlMuteBackend()
@@ -217,11 +264,83 @@ class MediaController:
         self._sleep = sleep_fn or time.sleep
         self._verify_timeout = verify_timeout
         self._grace_seconds = grace_seconds
+        self._muted_state_file: Path | None = Path(muted_state_file) if muted_state_file else None
         self._paused_by_us: dict[str, str] = {}
-        self._muted_by_us: dict[str, str] = {}
+        self._muted_by_us: list[dict[str, Any]] = []
+        self._pending_unmute: list[dict[str, Any]] = []
         self._user_modified: set[str] = set()
         self._break_active = False
         self._pause_grace_until: float = 0.0
+        self._load_muted_state()
+
+    def _load_muted_state(self) -> None:
+        if not self._muted_state_file or not self._muted_state_file.is_file():
+            return
+        try:
+            raw = json.loads(self._muted_state_file.read_text(encoding="utf-8"))
+            items = raw.get("muted_streams", []) if isinstance(raw, dict) else raw
+            if not isinstance(items, list):
+                return
+            loaded: list[dict[str, Any]] = []
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                sid = str(item.get("id") or "").strip()
+                name = sanitize_text(item.get("name") or "", 64)
+                rid = sanitize_text(item.get("restore_id") or "", 160)
+                if sid or rid or name:
+                    loaded.append(
+                        {
+                            "id": sid,
+                            "name": name or "Audio",
+                            "app_name": sanitize_text(item.get("app_name") or "", 64),
+                            "restore_id": rid,
+                            "binary": sanitize_text(item.get("binary") or "", 64),
+                            "muted_at": float(item.get("muted_at") or 0.0),
+                        }
+                    )
+            self._pending_unmute = loaded
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+            log.debug("Failed to load muted stream state: %s", exc)
+
+    def _save_muted_state(self) -> None:
+        if not self._muted_state_file:
+            return
+        combined = self._dedupe_records(self._muted_by_us + self._pending_unmute)
+        if not combined:
+            try:
+                if self._muted_state_file.exists():
+                    self._muted_state_file.unlink()
+            except OSError:
+                pass
+            return
+        try:
+            atomic_write_json(self._muted_state_file, {"muted_streams": combined}, mode=0o600)
+        except OSError as exc:
+            log.debug("Failed to persist muted stream state: %s", exc)
+
+    @staticmethod
+    def _record_key(rec: dict[str, Any]) -> tuple[str, str, str]:
+        return (
+            str(rec.get("id") or ""),
+            str(rec.get("restore_id") or "").lower(),
+            str(rec.get("app_name") or rec.get("name") or "").lower(),
+        )
+
+    def _dedupe_records(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        seen: set[tuple[str, str, str]] = set()
+        out: list[dict[str, Any]] = []
+        for rec in records:
+            key = self._record_key(rec)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(rec)
+        return out
+
+    @property
+    def has_pending_unmute(self) -> bool:
+        return bool(self._pending_unmute)
 
     @property
     def paused_players(self) -> list[dict[str, str]]:
@@ -230,8 +349,14 @@ class MediaController:
             for b, i in sorted(self._paused_by_us.items())
             if b not in self._user_modified
         ]
-        for sid, name in sorted(self._muted_by_us.items()):
-            out.append({"bus_name": f"stream:{sid}", "identity": sanitize_text(name, 64), "kind": "mute"})
+        for rec in sorted(self._muted_by_us, key=lambda r: str(r.get("id") or "")):
+            out.append(
+                {
+                    "bus_name": f"stream:{rec.get('id', '')}",
+                    "identity": sanitize_text(rec.get("name") or "Audio", 64),
+                    "kind": "mute",
+                }
+            )
         return out
 
     def list_status(self) -> list[dict[str, str]]:
@@ -261,8 +386,8 @@ class MediaController:
 
     def pause_active(self, mute_fallback: bool = False) -> list[str]:
         """Pause all currently Playing MPRIS players (+ optional non-MPRIS mute fallback)."""
+        # Keep any already-muted records so repeated calls never leak muted streams.
         self._paused_by_us.clear()
-        self._muted_by_us.clear()
         self._user_modified.clear()
         self._break_active = True
         self._pause_grace_until = self._mono() + self._grace_seconds
@@ -290,21 +415,42 @@ class MediaController:
                 log.info("Paused media player: %s (%s) [after=%s]", ident, name, after)
 
         if mute_fallback:
+            tracked_ids = {str(r.get("id") or "") for r in self._muted_by_us}
             for stream in self.mute_backend.list_streams():
                 if stream.get("muted") or stream.get("corked"):
+                    continue
+                sid = str(stream.get("id", ""))
+                if not sid or sid in tracked_ids:
                     continue
                 sname = sanitize_text(stream.get("name") or "Audio", 64)
                 low = sname.lower()
                 if any(ex in low for ex in EXCLUDED_STREAM_APPS):
                     continue
-                # Skip streams belonging to a player we already paused via MPRIS
-                if any((ml and (ml in low or low in ml)) for ml in mpris_lower if ml):
+                # Skip streams belonging to a player already exposed via MPRIS
+                if any(
+                    (ml == low) or (len(ml) >= 3 and len(low) >= 3 and (ml in low or low in ml))
+                    for ml in mpris_lower
+                    if ml
+                ):
                     continue
-                sid = str(stream.get("id", ""))
-                if sid and self.mute_backend.set_mute(sid, True):
-                    self._muted_by_us[sid] = sname
-                    paused_identities.append(f"{sname} (muted)")
+                if self.mute_backend.set_mute(sid, True):
+                    rec = {
+                        "id": sid,
+                        "name": sname,
+                        "app_name": sanitize_text(stream.get("app_name") or "", 64),
+                        "restore_id": sanitize_text(stream.get("restore_id") or "", 160),
+                        "binary": sanitize_text(stream.get("binary") or "", 64),
+                        "muted_at": time.time(),
+                    }
+                    self._muted_by_us.append(rec)
+                    tracked_ids.add(sid)
+                    self._save_muted_state()
                     log.info("Muted non-MPRIS audio stream: %s (#%s)", sname, sid)
+
+        for rec in self._muted_by_us:
+            label = f"{sanitize_text(rec.get('name') or 'Audio', 64)} (muted)"
+            if label not in paused_identities:
+                paused_identities.append(label)
 
         return paused_identities
 
@@ -326,14 +472,74 @@ class MediaController:
                 self._user_modified.add(name)
                 log.info("User changed playback on %s to %s; will not auto-resume", name, status)
 
+    def _restore_records(self, records: list[dict[str, Any]], *, is_recovery: bool = False) -> tuple[list[str], list[dict[str, Any]]]:
+        """Restore muted streams by exact ID+identity first, else by app/restore_id."""
+        if not records:
+            return [], []
+        live_streams = self.mute_backend.list_streams()
+        by_id = {str(s.get("id") or ""): s for s in live_streams if s.get("id") is not None}
+
+        unmuted: list[str] = []
+        still_pending: list[dict[str, Any]] = []
+
+        for rec in self._dedupe_records(records):
+            sid = str(rec.get("id") or "")
+            name = sanitize_text(rec.get("name") or "Audio", 64)
+            exact = by_id.get(sid) if sid else None
+
+            # 1) Active session exact ID match (only if identity matches so reused IDs are safe)
+            if not is_recovery and exact is not None and _stream_identity_matches(exact, rec, strict_name=False):
+                if self.mute_backend.set_mute(sid, False):
+                    unmuted.append(name)
+                    log.info("Unmuted audio stream: %s (#%s)", name, sid)
+                else:
+                    still_pending.append(rec)
+                continue
+
+            # 2) Recovery or changed/missing stream ID: match by restore_id / app name
+            matches = [s for s in live_streams if _stream_identity_matches(s, rec, strict_name=True)]
+            if matches:
+                muted_matches = [s for s in matches if s.get("muted")]
+                if not muted_matches:
+                    # Stream is already unmuted; drop record so we never fight the user later.
+                    continue
+                all_ok = True
+                for s in muted_matches:
+                    msid = str(s.get("id") or "")
+                    if msid and self.mute_backend.set_mute(msid, False):
+                        unmuted.append(name)
+                        log.info("Unmuted audio stream (recovered): %s (#%s)", name, msid)
+                    else:
+                        all_ok = False
+                if not all_ok:
+                    still_pending.append(rec)
+                continue
+
+            # 3) Stream is not currently open (e.g. app closed or reboot mid-break):
+            # keep persisted so WirePlumber's saved mute is cleared when the app reopens.
+            still_pending.append(rec)
+
+        return unmuted, still_pending
+
     def unmute_streams(self) -> list[str]:
         """Unmute only PipeWire/PulseAudio streams that EyeCare muted."""
-        unmuted: list[str] = []
-        for sid, name in list(self._muted_by_us.items()):
-            if self.mute_backend.set_mute(sid, False):
-                unmuted.append(name)
-                log.info("Unmuted audio stream: %s (#%s)", name, sid)
+        to_restore = list(self._muted_by_us)
         self._muted_by_us.clear()
+        if not to_restore and not self._pending_unmute:
+            return []
+        unmuted_active, pending_active = self._restore_records(to_restore, is_recovery=False)
+        unmuted_rec, pending_rec = self._restore_records(self._pending_unmute, is_recovery=True)
+        self._pending_unmute = self._dedupe_records(pending_active + pending_rec)
+        self._save_muted_state()
+        return unmuted_active + unmuted_rec
+
+    def recover_muted_streams(self) -> list[str]:
+        """Unmute any persisted EyeCare-muted streams left behind by a crash or closed app."""
+        if not self._pending_unmute:
+            return []
+        unmuted, still_pending = self._restore_records(self._pending_unmute, is_recovery=True)
+        self._pending_unmute = self._dedupe_records(still_pending)
+        self._save_muted_state()
         return unmuted
 
     def resume_paused(self, resume_mpris: bool = True) -> list[str]:

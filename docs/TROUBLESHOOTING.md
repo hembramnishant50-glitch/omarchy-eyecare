@@ -25,6 +25,17 @@ eyecare media
 ```
 Ensure `auto_pause_media` is `true` in Settings. EyeCare intentionally does **not** resume players that were already paused or that you manually changed during the break.
 
+## Browser or app audio stuck muted after a break
+EyeCare persists any non-MPRIS streams it mutes in `~/.local/share/omarchy-eyecare/muted_streams.json` and automatically restores them on break exit, daemon restart, or when the app reopens. If an app was muted manually or externally, unmute it via PipeWire/PulseAudio:
+```bash
+pactl list sink-inputs short
+pactl set-sink-input-mute <id> 0
+```
+To prevent EyeCare from muting non-MPRIS audio streams during breaks altogether, disable **"Mute non-MPRIS audio"** (`media_mute_fallback: false`) in **More → Media control** or via:
+```bash
+eyecare set-json '{"media_mute_fallback": false}'
+```
+
 ## Verify QML syntax and bar rendering
 ```bash
 omarchy agent look plugin ~/.config/omarchy/plugins/nishant.eyecare --set phase=working --set workRemaining=1122

@@ -59,7 +59,7 @@ class EyeCareEngine:
     ):
         self.paths = paths
         self.db = db
-        self.media = media or MediaController()
+        self.media = media or MediaController(muted_state_file=paths.data_dir / "muted_streams.json")
         self.notifier = notifier or Notifier()
         self._now = now_fn or (lambda: datetime.now().astimezone())
         self._mono = mono_fn or time.monotonic
@@ -77,6 +77,11 @@ class EyeCareEngine:
         recovered = self.db.close_stale_sessions(self._now())
         if recovered:
             log.info("Recovered %d stale active session(s) on startup", recovered)
+
+        # Recover any non-MPRIS audio streams left muted from a prior crash/reboot
+        recovered_audio = self.media.recover_muted_streams()
+        if recovered_audio:
+            log.info("Recovered %d muted audio stream(s) on startup: %s", len(recovered_audio), ", ".join(recovered_audio))
 
         # Runtime state
         now = self._now()
@@ -113,6 +118,7 @@ class EyeCareEngine:
         self._last_db_flush_mono: float = mono
         self._last_lock_check_mono: float = 0.0
         self._last_state_write_mono: float = 0.0
+        self._last_unmute_retry_mono: float = 0.0
 
         self._stats_cache: dict[str, Any] = self.db.compute_day_stats(
             self._current_day, now=now, daily_goal=self.settings["daily_goal"]
@@ -348,7 +354,7 @@ class EyeCareEngine:
                 elapsed = max(0, int(round(self.break_total - max(0.0, self.break_remaining))))
                 self.db.record_break(started, now, elapsed, status=status, break_type=self.break_type)
                 # Always restore media we paused when exiting break
-                self.media.resume_paused()
+                self.media.resume_paused(resume_mpris=bool(self.settings.get("auto_resume_media", True)))
                 self.paused_media_names = []
                 self.break_started_at = None
                 self.break_remaining = 0.0
@@ -374,7 +380,7 @@ class EyeCareEngine:
                 if self.settings["break_mode"] == "strict":
                     # Strict mode refuses casual postpone
                     return self.get_state()
-                self.media.resume_paused()
+                self.media.resume_paused(resume_mpris=bool(self.settings.get("auto_resume_media", True)))
                 self.paused_media_names = []
                 self.break_started_at = None
                 self.break_remaining = 0.0
@@ -413,7 +419,7 @@ class EyeCareEngine:
             if not self.manual_paused:
                 self.manual_paused = True
                 if self.phase == "break":
-                    self.media.resume_paused()
+                    self.media.resume_paused(resume_mpris=bool(self.settings.get("auto_resume_media", True)))
                     self.paused_media_names = []
                     self.break_started_at = None
                     self.break_remaining = 0.0
@@ -436,7 +442,7 @@ class EyeCareEngine:
         with self._lock:
             now = self._now()
             if self.phase == "break":
-                self.media.resume_paused()
+                self.media.resume_paused(resume_mpris=bool(self.settings.get("auto_resume_media", True)))
                 self.paused_media_names = []
                 self.break_started_at = None
                 self.break_remaining = 0.0
@@ -474,7 +480,7 @@ class EyeCareEngine:
                 # If a break overlay was showing while the user manually locked,
                 # record it gracefully as completed/skipped without leaving media stuck.
                 if self.phase == "break" and not self.settings.get("use_system_lock", False):
-                    self.media.resume_paused()
+                    self.media.resume_paused(resume_mpris=bool(self.settings.get("auto_resume_media", True)))
                     self.paused_media_names = []
                     self.break_started_at = None
                     self.break_remaining = 0.0
@@ -497,7 +503,7 @@ class EyeCareEngine:
             self.is_sleeping = sleeping
             if sleeping:
                 if self.phase == "break":
-                    self.media.resume_paused()
+                    self.media.resume_paused(resume_mpris=bool(self.settings.get("auto_resume_media", True)))
                     self.paused_media_names = []
                     self.break_started_at = None
                     self.break_remaining = 0.0
@@ -579,7 +585,7 @@ class EyeCareEngine:
                 log.info("Detected clock jump/suspend (wall_dt=%.1fs mono_dt=%.1fs); resetting active delta", wall_dt, mono_dt)
                 self._flush_work_session(close=True, status="suspended")
                 if self.phase == "break":
-                    self.media.resume_paused()
+                    self.media.resume_paused(resume_mpris=bool(self.settings.get("auto_resume_media", True)))
                     self.paused_media_names = []
                     self.break_started_at = None
                     self.break_remaining = 0.0
@@ -600,6 +606,11 @@ class EyeCareEngine:
                 if self._update_effective_phase(now) in ("working", "warning"):
                     self._ensure_work_session(now)
                 self._refresh_stats(now, force=True)
+
+            # Retry unmuting any persisted EyeCare-muted streams if apps were closed earlier
+            if self.media.has_pending_unmute and (mono - self._last_unmute_retry_mono) >= 3.0:
+                self._last_unmute_retry_mono = mono
+                self.media.recover_muted_streams()
 
             # Poll compositor lock state every 3s when idle detection is enabled
             if self.settings.get("idle_detection", True) and (mono - self._last_lock_check_mono) >= 3.0:
@@ -672,7 +683,7 @@ class EyeCareEngine:
 
     def shutdown(self) -> None:
         with self._lock:
-            self.media.resume_paused()
+            self.media.resume_paused(resume_mpris=bool(self.settings.get("auto_resume_media", True)))
             self.paused_media_names = []
             self._flush_work_session(close=True, status="completed")
             self.db.refresh_daily_cache(self._current_day, now=self._now())
