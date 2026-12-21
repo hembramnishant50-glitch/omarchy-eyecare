@@ -33,6 +33,16 @@
 
 ---
 
+## 🖼️ Preview
+
+<div align="center">
+  <img src="assets/dashboard.png" alt="Omarchy EyeCare Panel — Now View" width="380"/>
+  <br/>
+  <sub><em>Side-anchored control panel following your live Omarchy theme (<code>20m · 20s</code>)</em></sub>
+</div>
+
+---
+
 ## ✨ Features
 
 | | Feature | Details |
