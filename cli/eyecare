@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 UNIT_NAME = "omarchy-eyecare.service"
-PLUGIN_ID = "nishant.eyecare"
+PLUGIN_ID = "io.github.hembramnishant50-glitch.omarchy-eyecare"
 
 
 def _socket_path() -> Path:

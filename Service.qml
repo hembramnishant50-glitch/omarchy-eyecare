@@ -259,7 +259,7 @@ Item {
 
   function openDashboard(tabName) {
     if (shell && typeof shell.summon === "function") {
-      shell.summon("nishant.eyecare", JSON.stringify({ tab: tabName || "today" }))
+      shell.summon("io.github.hembramnishant50-glitch.omarchy-eyecare", JSON.stringify({ tab: tabName || "today" }))
     }
   }
 
@@ -350,7 +350,7 @@ Item {
   }
 
   IpcHandler {
-    target: "nishant.eyecare"
+    target: "io.github.hembramnishant50-glitch.omarchy-eyecare"
     function status(): string { return JSON.stringify(root.eyeState) }
     function dashboard(): void { root.openDashboard("now") }
     function analytics(): void { root.openDashboard("stats") }

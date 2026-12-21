@@ -10,9 +10,9 @@ Log file: `~/.local/share/omarchy-eyecare/eyecare.log`
 
 ## Plugin not visible on the bar
 ```bash
-omarchy plugin validate ~/.config/omarchy/plugins/nishant.eyecare
+omarchy plugin validate ~/.config/omarchy/plugins/io.github.hembramnishant50-glitch.omarchy-eyecare
 omarchy-shell shell reloadPlugins
-omarchy bar put nishant.eyecare --section right
+omarchy bar put io.github.hembramnishant50-glitch.omarchy-eyecare --section right
 ```
 
 ## Stuck break overlay
@@ -38,5 +38,5 @@ eyecare set-json '{"media_mute_fallback": false}'
 
 ## Verify QML syntax and bar rendering
 ```bash
-omarchy agent look plugin ~/.config/omarchy/plugins/nishant.eyecare --set phase=working --set workRemaining=1122
+omarchy agent look plugin ~/.config/omarchy/plugins/io.github.hembramnishant50-glitch.omarchy-eyecare --set phase=working --set workRemaining=1122
 ```

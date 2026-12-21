@@ -109,11 +109,11 @@ What `install.sh` does (without modifying unrelated Omarchy configs):
 
 1. Installs the Python daemon to `~/.local/share/omarchy-eyecare/app/`
 2. Installs the `eyecare` CLI to `~/.local/bin/eyecare`
-3. Copies the validated plugin (no symlinks) to `~/.config/omarchy/plugins/nishant.eyecare/`
+3. Copies the validated plugin (no symlinks) to `~/.config/omarchy/plugins/io.github.hembramnishant50-glitch.omarchy-eyecare/`
 4. Registers and starts `omarchy-eyecare.service` under `systemd --user`
-5. Enables `nishant.eyecare` in `omarchy-shell` and places the widget on the **right** bar section
+5. Enables `io.github.hembramnishant50-glitch.omarchy-eyecare` in `omarchy-shell` and places the widget on the **right** bar section
 
-> Move it anytime with `omarchy bar move nishant.eyecare --section left` — the popup panel automatically anchors beneath the new side.
+> Move it anytime with `omarchy bar move io.github.hembramnishant50-glitch.omarchy-eyecare --section left` — the popup panel automatically anchors beneath the new side.
 
 ### Uninstall
 
@@ -179,7 +179,7 @@ eyecare status [--json]
 eyecare dashboard                  # Open Now view
 eyecare analytics                  # Open Stats view
 eyecare settings                   # Open More view
-omarchy-shell nishant.eyecare previewOverlay   # Preview break screen safely
+omarchy-shell io.github.hembramnishant50-glitch.omarchy-eyecare previewOverlay   # Preview break screen safely
 
 # Timer & break controls
 eyecare break                      # Start a break immediately

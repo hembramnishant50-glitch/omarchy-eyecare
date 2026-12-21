@@ -12,7 +12,7 @@ import "Theme.js" as Theme
 // Left click: toggle dashboard · Right click: pause/resume · Middle click: break now.
 BarWidget {
   id: root
-  moduleName: "nishant.eyecare"
+  moduleName: "io.github.hembramnishant50-glitch.omarchy-eyecare"
 
   // Overridable properties for `omarchy agent look plugin --set ...`
   property string phase: ""
@@ -24,7 +24,7 @@ BarWidget {
   readonly property string runtimeStatePath: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp/omarchy-eyecare") + "/omarchy-eyecare-state.json"
 
   readonly property var eyeService: (bar && bar.shell && typeof bar.shell.serviceFor === "function")
-    ? bar.shell.serviceFor("nishant.eyecare") : null
+    ? bar.shell.serviceFor("io.github.hembramnishant50-glitch.omarchy-eyecare") : null
 
   property var fallbackState: null
 
@@ -93,9 +93,9 @@ BarWidget {
 
   function togglePanel() {
     if (eyeService && typeof eyeService.shell !== "undefined" && eyeService.shell && typeof eyeService.shell.toggle === "function") {
-      eyeService.shell.toggle("nishant.eyecare", "{\"tab\":\"now\"}")
+      eyeService.shell.toggle("io.github.hembramnishant50-glitch.omarchy-eyecare", "{\"tab\":\"now\"}")
     } else {
-      Quickshell.execDetached(["omarchy-shell", "shell", "toggle", "nishant.eyecare", "{\"tab\":\"now\"}"])
+      Quickshell.execDetached(["omarchy-shell", "shell", "toggle", "io.github.hembramnishant50-glitch.omarchy-eyecare", "{\"tab\":\"now\"}"])
     }
   }
 

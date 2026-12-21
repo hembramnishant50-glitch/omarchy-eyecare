@@ -5,7 +5,7 @@ set -euo pipefail
 # Removes only files belonging to Omarchy EyeCare.
 # Pass --purge to also delete the SQLite history database and config.
 
-PLUGIN_ID="nishant.eyecare"
+PLUGIN_ID="io.github.hembramnishant50-glitch.omarchy-eyecare"
 APP_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/omarchy-eyecare"
 PLUGIN_DEST="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/$PLUGIN_ID"
 BIN_FILE="$HOME/.local/bin/eyecare"

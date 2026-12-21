@@ -9,7 +9,7 @@ import "tabs"
 import "Theme.js" as Theme
 
 // Compact, Omarchy-native high-contrast tactile control panel.
-// Anchors to the EXACT side of the bar where `nishant.eyecare` is placed
+// Anchors to the EXACT side of the bar where `io.github.hembramnishant50-glitch.omarchy-eyecare` is placed
 // (left, center, or right — top, bottom, left, or right bar).
 Item {
   id: dashboard
@@ -28,7 +28,7 @@ Item {
   readonly property var p: Theme.palette(themeMode, Commons.Color)
   readonly property color statusCol: Theme.statusColor(phase, p)
 
-  // Detect live bar position & which section holds `nishant.eyecare`
+  // Detect live bar position & which section holds `io.github.hembramnishant50-glitch.omarchy-eyecare`
   readonly property var barCfg: (shell && shell.barConfig) ? shell.barConfig : ({})
   readonly property string barPos: String(barCfg.position || "top").toLowerCase()
   readonly property string widgetSection: {
@@ -39,7 +39,7 @@ Item {
       const list = layout[keys[i]]
       if (!Array.isArray(list)) continue
       for (let j = 0; j < list.length; j++) {
-        if (list[j] && String(list[j].id) === "nishant.eyecare") return keys[i]
+        if (list[j] && String(list[j].id) === "io.github.hembramnishant50-glitch.omarchy-eyecare") return keys[i]
       }
     }
     return "right"
@@ -82,7 +82,7 @@ Item {
 
   function dismiss() {
     close()
-    if (shell && typeof shell.hide === "function") shell.hide("nishant.eyecare")
+    if (shell && typeof shell.hide === "function") shell.hide("io.github.hembramnishant50-glitch.omarchy-eyecare")
   }
 
   function toggle(payloadJson) {

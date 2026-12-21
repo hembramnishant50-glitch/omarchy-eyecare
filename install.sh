@@ -6,7 +6,7 @@ set -euo pipefail
 # without modifying existing Omarchy configuration files unnecessarily.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PLUGIN_ID="nishant.eyecare"
+PLUGIN_ID="io.github.hembramnishant50-glitch.omarchy-eyecare"
 APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/omarchy-eyecare/app"
 PLUGIN_DEST="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/$PLUGIN_ID"
 BIN_DIR="$HOME/.local/bin"

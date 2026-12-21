@@ -19,9 +19,9 @@ cd /home/nishant/Work/omarchy-eyecare
 What `install.sh` installs (without modifying unrelated Omarchy configs):
 1. Backend daemon → `~/.local/share/omarchy-eyecare/app/backend/`
 2. CLI command → `~/.local/bin/eyecare`
-3. Omarchy shell plugin → `~/.config/omarchy/plugins/nishant.eyecare/` (validated via `omarchy plugin validate`)
+3. Omarchy shell plugin → `~/.config/omarchy/plugins/io.github.hembramnishant50-glitch.omarchy-eyecare/` (validated via `omarchy plugin validate`)
 4. Systemd user service → `~/.config/systemd/user/omarchy-eyecare.service` (enabled and started)
-5. Enables `nishant.eyecare` in `omarchy-shell` and places the bar widget in the `right` section.
+5. Enables `io.github.hembramnishant50-glitch.omarchy-eyecare` in `omarchy-shell` and places the bar widget in the `right` section.
 
 ## Uninstall
 
