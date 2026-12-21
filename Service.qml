@@ -23,7 +23,7 @@ Item {
   property bool toastVisible: false
   property var mediaPlayers: []
 
-  property var state: ({
+  property var eyeState: ({
     phase: "offline",
     work_remaining: 1200,
     work_total: 1200,
@@ -85,9 +85,9 @@ Item {
     if (previewActive) return true
     if (!connected) return false
     if (completingBanner) return true
-    if (state.phase !== "break") return false
-    if (state.auto_lock === false) return false
-    if (state.break_mode === "reminder") return false
+    if (eyeState.phase !== "break") return false
+    if (eyeState.auto_lock === false) return false
+    if (eyeState.break_mode === "reminder") return false
     return true
   }
 
@@ -115,12 +115,12 @@ Item {
         var trimmed = (line || "").trim()
         if (trimmed === "") return
         try {
-          var msg = JSON.parse(trimmed)
-          var payload = (msg && msg.event === "state" && msg.data) ? msg.data : msg
+          const msg = JSON.parse(trimmed)
+          const payload = (msg && msg.event === "state" && msg.data) ? msg.data : msg
           if (!payload || typeof payload !== "object" || !payload.phase) return
-          var prev = root._lastPhase
+          const prev = root._lastPhase
           root._lastPhase = String(payload.phase)
-          root.state = payload
+          root.eyeState = payload
           root.connected = true
           root.lastHeartbeatMs = Date.now()
 
@@ -173,8 +173,8 @@ Item {
   // Wayland ext-idle-notify-v1 integration via Quickshell's IdleMonitor
   IdleMonitor {
     id: idleMonitor
-    enabled: root.connected && !!(root.state.settings && root.state.settings.idle_detection !== false)
-    timeout: Math.max(15, Number(root.state.settings && root.state.settings.idle_timeout_seconds) || 120)
+    enabled: root.connected && !!(root.eyeState.settings && root.eyeState.settings.idle_detection !== false)
+    timeout: Math.max(15, Number(root.eyeState.settings && root.eyeState.settings.idle_timeout_seconds) || 120)
     respectInhibitors: false
     onIsIdleChanged: {
       root.sendCommand(isIdle ? "idle-on" : "idle-off", null, "")
@@ -194,7 +194,7 @@ Item {
   function pauseMonitoring() { sendCommand("pause", null, "Monitoring paused") }
   function resumeMonitoring() { sendCommand("resume", null, "Monitoring resumed") }
   function togglePause() {
-    var willPause = !(state && state.manual_paused)
+    var willPause = !(eyeState && eyeState.manual_paused)
     sendCommand("toggle-pause", null, willPause ? "Monitoring paused" : "Monitoring resumed")
   }
   function skipBreak() {
@@ -217,14 +217,14 @@ Item {
   }
   function updateSettings(patch) {
     // Optimistically reflect in local settings so toggles feel instantaneous
-    if (state && state.settings && patch && typeof patch === "object") {
-      var nextState = JSON.parse(JSON.stringify(state))
-      for (var k in patch) {
+    if (eyeState && eyeState.settings && patch && typeof patch === "object") {
+      const nextState = JSON.parse(JSON.stringify(eyeState))
+      for (const k in patch) {
         if (Object.prototype.hasOwnProperty.call(patch, k)) {
           nextState.settings[k] = patch[k]
         }
       }
-      state = nextState
+      eyeState = nextState
     }
     sendCommand("set-json", patch, "Settings saved")
   }
@@ -265,7 +265,7 @@ Item {
       id: analyticsCollector
       onStreamFinished: {
         try {
-          var parsed = JSON.parse(analyticsCollector.text || "{}")
+          const parsed = JSON.parse(analyticsCollector.text || "{}")
           if (parsed && typeof parsed === "object" && parsed.days) {
             root.analyticsData = parsed
           }
@@ -275,7 +275,7 @@ Item {
     onExited: function() {
       root.analyticsLoading = false
       if (root._pendingAnalytics) {
-        var next = root._pendingAnalytics
+        const next = root._pendingAnalytics
         root._pendingAnalytics = null
         root._runAnalytics(next.rangeKey, next.startIso, next.endIso)
       }
@@ -308,7 +308,7 @@ Item {
       id: mediaCollector
       onStreamFinished: {
         try {
-          var parsed = JSON.parse(mediaCollector.text || "[]")
+          const parsed = JSON.parse(mediaCollector.text || "[]")
           if (Array.isArray(parsed)) root.mediaPlayers = parsed
         } catch (e) {}
       }
@@ -325,14 +325,14 @@ Item {
     active: root.overlayShouldShow
     completing: root.completingBanner && !root.previewActive
     isPreview: root.previewActive
-    breakRemaining: root.previewActive ? 14 : (Number(root.state.break_remaining) || 0)
-    breakTotal: root.previewActive ? 20 : (Number(root.state.break_total) || 20)
-    breakBaseTotal: root.previewActive ? 20 : (Number(root.state.break_base_total) || Number(root.state.break_total) || 20)
-    workDuration: Number(root.state.work_total) || 1200
-    breakMode: String(root.state.break_mode || "strict")
-    overlayOpacity: Number(root.state.settings && root.state.settings.overlay_opacity !== undefined ? root.state.settings.overlay_opacity : 84)
-    pausedMedia: root.previewActive ? [] : (root.state.paused_media || [])
-    timeStr: String(root.state.time_str || "")
+    breakRemaining: root.previewActive ? 14 : (Number(root.eyeState.break_remaining) || 0)
+    breakTotal: root.previewActive ? 20 : (Number(root.eyeState.break_total) || 20)
+    breakBaseTotal: root.previewActive ? 20 : (Number(root.eyeState.break_base_total) || Number(root.eyeState.break_total) || 20)
+    workDuration: Number(root.eyeState.work_total) || 1200
+    breakMode: String(root.eyeState.break_mode || "strict")
+    overlayOpacity: Number(root.eyeState.settings && root.eyeState.settings.overlay_opacity !== undefined ? root.eyeState.settings.overlay_opacity : 84)
+    pausedMedia: root.previewActive ? [] : (root.eyeState.paused_media || [])
+    timeStr: String(root.eyeState.time_str || "")
     onPostponeRequested: root.postponeBreak()
     onSkipRequested: root.skipBreak()
     onExtendRequested: function(delta) { root.extendBreak(delta) }
@@ -346,7 +346,7 @@ Item {
 
   IpcHandler {
     target: "nishant.eyecare"
-    function status(): string { return JSON.stringify(root.state) }
+    function status(): string { return JSON.stringify(root.eyeState) }
     function dashboard(): void { root.openDashboard("now") }
     function analytics(): void { root.openDashboard("stats") }
     function settings(): void { root.openDashboard("more") }

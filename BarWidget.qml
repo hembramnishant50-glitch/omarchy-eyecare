@@ -35,7 +35,7 @@ BarWidget {
     onFileChanged: reload()
     onLoaded: {
       try {
-        var parsed = JSON.parse(text())
+        const parsed = JSON.parse(text())
         if (parsed && typeof parsed === "object" && parsed.phase) {
           root.fallbackState = parsed
         }
@@ -43,8 +43,8 @@ BarWidget {
     }
   }
 
-  readonly property var liveState: (eyeService && eyeService.state)
-    ? eyeService.state : fallbackState
+  readonly property var liveState: (eyeService && eyeService.eyeState)
+    ? eyeService.eyeState : fallbackState
   readonly property var today: (liveState && liveState.today) ? liveState.today : ({})
 
   readonly property string activePhase: phase !== "" ? phase

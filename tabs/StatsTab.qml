@@ -17,8 +17,8 @@ Column {
 
   readonly property var report: (service && service.analyticsData) ? service.analyticsData : ({})
   readonly property var days: report.days || []
-  readonly property var todayTimeline: (service && service.state && service.state.today && service.state.today.timeline)
-    ? service.state.today.timeline : []
+  readonly property var todayTimeline: (service && service.eyeState && service.eyeState.today && service.eyeState.today.timeline)
+    ? service.eyeState.today.timeline : []
 
   function loadRange(k) {
     rangeKey = k

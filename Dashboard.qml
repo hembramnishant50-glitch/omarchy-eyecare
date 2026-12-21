@@ -6,7 +6,6 @@ import qs.Commons
 import qs.Commons as Commons
 import "components"
 import "tabs"
-import "Format.js" as Fmt
 import "Theme.js" as Theme
 
 // Compact, Omarchy-native high-contrast tactile control panel.
@@ -22,7 +21,7 @@ Item {
   property string tab: "now" // now | stats | more
   property string anchorSectionOverride: ""
 
-  readonly property var st: (service && service.state) ? service.state : ({})
+  readonly property var st: (service && service.eyeState) ? service.eyeState : ({})
   readonly property var s: (st && st.settings) ? st.settings : ({})
   readonly property string phase: st.phase ? String(st.phase) : "offline"
   readonly property string themeMode: s.theme ? String(s.theme) : "omarchy"
@@ -36,10 +35,10 @@ Item {
     if (anchorSectionOverride !== "") return anchorSectionOverride
     var layout = barCfg.layout || ({})
     var keys = ["left", "centerBegin", "center", "centerEnd", "tray", "right"]
-    for (var i = 0; i < keys.length; i++) {
-      var list = layout[keys[i]]
+    for (let i = 0; i < keys.length; i++) {
+      const list = layout[keys[i]]
       if (!Array.isArray(list)) continue
-      for (var j = 0; j < list.length; j++) {
+      for (let j = 0; j < list.length; j++) {
         if (list[j] && String(list[j].id) === "nishant.eyecare") return keys[i]
       }
     }
@@ -153,21 +152,21 @@ Item {
         } else if (event.key === Qt.Key_I && !(event.modifiers & Qt.ControlModifier)) {
           dashboard.patch({ idle_detection: dashboard.s.idle_detection === false }); event.accepted = true
         } else if (event.key === Qt.Key_M && !(event.modifiers & Qt.ControlModifier)) {
-          var nextMode = String(dashboard.s.break_mode || "strict") === "strict" ? "flexible" : "strict"
+          const nextMode = String(dashboard.s.break_mode || "strict") === "strict" ? "flexible" : "strict"
           dashboard.patch({ break_mode: nextMode }); event.accepted = true
         } else if (event.key === Qt.Key_A && !(event.modifiers & Qt.ControlModifier)) {
           dashboard.patch({ sound_enabled: dashboard.s.sound_enabled === false }); event.accepted = true
         } else if (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal) {
-          var wm = Math.min(180, Math.round((Number(dashboard.s.work_duration) || 1200) / 60) + 5)
+          const wm = Math.min(180, Math.round((Number(dashboard.s.work_duration) || 1200) / 60) + 5)
           dashboard.patch({ work_duration: wm * 60 }); event.accepted = true
         } else if (event.key === Qt.Key_Minus) {
-          var wm2 = Math.max(5, Math.round((Number(dashboard.s.work_duration) || 1200) / 60) - 5)
+          const wm2 = Math.max(5, Math.round((Number(dashboard.s.work_duration) || 1200) / 60) - 5)
           dashboard.patch({ work_duration: wm2 * 60 }); event.accepted = true
         } else if (event.key === Qt.Key_BracketRight) {
-          var bs = Math.min(300, (Number(dashboard.s.break_duration) || 20) + 5)
+          const bs = Math.min(300, (Number(dashboard.s.break_duration) || 20) + 5)
           dashboard.patch({ break_duration: bs }); event.accepted = true
         } else if (event.key === Qt.Key_BracketLeft) {
-          var bs2 = Math.max(5, (Number(dashboard.s.break_duration) || 20) - 5)
+          const bs2 = Math.max(5, (Number(dashboard.s.break_duration) || 20) - 5)
           dashboard.patch({ break_duration: bs2 }); event.accepted = true
         }
       }
@@ -235,8 +234,8 @@ Item {
 
             Rectangle {
               visible: dashboard.phase !== "working"
-              height: 18
-              width: stBadge.implicitWidth + 10
+              implicitHeight: 18
+              implicitWidth: stBadge.implicitWidth + 10
               radius: 9
               color: dashboard.phase === "break" ? dashboard.p.urgentSoft : dashboard.p.card
               border.width: 1
@@ -255,8 +254,8 @@ Item {
             Item { Layout.fillWidth: true }
 
             Rectangle {
-              height: 21
-              width: schedLbl.implicitWidth + 12
+              implicitHeight: 21
+              implicitWidth: schedLbl.implicitWidth + 12
               radius: 10
               color: dashboard.p.card
               border.width: 1

@@ -32,25 +32,35 @@ chmod +x "$APP_DIR/uninstall.sh"
 
 # 3. Install CLI executable
 cp "$SCRIPT_DIR/cli/eyecare" "$BIN_DIR/eyecare"
-chmod +x "$BIN_DIR/eyecare"
+chmod +x "$APP_DIR/uninstall.sh" "$BIN_DIR/eyecare"
 
-# 4. Install Omarchy shell plugin (strictly no symlinks inside plugin folder)
+# 4. Install Omarchy shell plugin from repository root (strictly no symlinks)
 rm -rf "$PLUGIN_DEST"
 mkdir -p "$PLUGIN_DEST"
-cp -r "$SCRIPT_DIR/plugin/." "$PLUGIN_DEST/"
+cp "$SCRIPT_DIR/manifest.json" "$PLUGIN_DEST/"
+cp "$SCRIPT_DIR"/*.qml "$PLUGIN_DEST/"
+cp "$SCRIPT_DIR"/*.js "$PLUGIN_DEST/"
+cp -r "$SCRIPT_DIR/components" "$PLUGIN_DEST/components"
+cp -r "$SCRIPT_DIR/tabs" "$PLUGIN_DEST/tabs"
+cp -r "$SCRIPT_DIR/i18n" "$PLUGIN_DEST/i18n"
+if [[ -f "$SCRIPT_DIR/preview.png" ]]; then
+  cp "$SCRIPT_DIR/preview.png" "$PLUGIN_DEST/preview.png"
+fi
 
 # Double-check manifest validity
 if command -v omarchy >/dev/null 2>&1; then
   omarchy plugin validate "$PLUGIN_DEST"
 fi
 
-# 5. Install and enable systemd user service
+# 5. Install, enable, and (re)start systemd user service
 cp "$SCRIPT_DIR/systemd/omarchy-eyecare.service" "$SYSTEMD_DIR/omarchy-eyecare.service"
 systemctl --user daemon-reload
-systemctl --user enable --now omarchy-eyecare.service
+systemctl --user enable omarchy-eyecare.service >/dev/null
+systemctl --user restart omarchy-eyecare.service
 
-# 6. Enable plugin in Omarchy shell and put widget on the bar (right section)
+# 6. Rescan, enable plugin in Omarchy shell, and place widget on the bar
 if command -v omarchy >/dev/null 2>&1; then
+  omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
   omarchy-shell shell reloadPlugins >/dev/null 2>&1 || true
   sleep 1
   omarchy plugin enable "$PLUGIN_ID" --section right || true

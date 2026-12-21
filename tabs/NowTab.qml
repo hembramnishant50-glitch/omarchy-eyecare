@@ -14,7 +14,7 @@ Column {
   signal openTab(string name)
   signal requestConfirm(string title, string message, string actionKey)
 
-  readonly property var st: (service && service.state) ? service.state : ({})
+  readonly property var st: (service && service.eyeState) ? service.eyeState : ({})
   readonly property var s: (st && st.settings) ? st.settings : ({})
   readonly property var today: (st && st.today) ? st.today : ({})
   readonly property string phase: st.phase ? String(st.phase) : "offline"

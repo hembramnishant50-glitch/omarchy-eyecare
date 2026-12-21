@@ -110,7 +110,7 @@ Item {
   readonly property string mediaLabel: {
     if (!pausedMedia || pausedMedia.length === 0) return ""
     var clean = []
-    for (var i = 0; i < pausedMedia.length; i++) clean.push(Fmt.sanitizeText(pausedMedia[i], 28))
+    for (let i = 0; i < pausedMedia.length; i++) clean.push(Fmt.sanitizeText(pausedMedia[i], 28))
     return clean.join(", ")
   }
 
@@ -399,8 +399,8 @@ Item {
 
               var p = Math.max(0, Math.min(1, prog))
               if (p > 0.002) {
-                var start = -Math.PI / 2
-                var end = start + Math.PI * 2 * p
+                const start = -Math.PI / 2
+                const end = start + Math.PI * 2 * p
 
                 // Soft glow under progress arc
                 ctx.beginPath()
@@ -419,9 +419,9 @@ Item {
                 ctx.stroke()
 
                 // Pulsing luminous endpoint orb
-                var tx = cx + Math.cos(end) * r
-                var ty = cy + Math.sin(end) * r
-                var haloR = 6.5 + pulse * 4.5
+                const tx = cx + Math.cos(end) * r
+                const ty = cy + Math.sin(end) * r
+                const haloR = 6.5 + pulse * 4.5
                 ctx.beginPath()
                 ctx.arc(tx, ty, haloR, 0, Math.PI * 2)
                 ctx.fillStyle = Qt.rgba(arcCol.r, arcCol.g, arcCol.b, 0.36 - pulse * 0.12)

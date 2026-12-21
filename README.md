@@ -36,9 +36,9 @@
 ## 🖼️ Preview
 
 <div align="center">
-  <img src="assets/dashboard.png" alt="Omarchy EyeCare Panel — Now View" width="380"/>
+  <img src="preview.png" alt="Omarchy EyeCare — Animated Break Orb &amp; Side-Anchored Panel" width="100%"/>
   <br/>
-  <sub><em>Side-anchored control panel following your live Omarchy theme (<code>20m · 20s</code>)</em></sub>
+  <sub><em>GPU-blurred breathing-orb break sanctuary &amp; side-anchored control panel following your live Omarchy theme (<code>20m · 20s</code>)</em></sub>
 </div>
 
 ---
@@ -237,7 +237,8 @@ Settings persist in SQLite (`~/.local/share/omarchy-eyecare/eyecare.db`) and mir
 
 ```bash
 python3 -m unittest discover -s tests -v
-omarchy plugin validate plugin
+omarchy plugin validate .
+/usr/lib/qt6/bin/qmllint -I "$OMARCHY_PATH/shell" ./*.qml
 ```
 
 Automated coverage includes: 20-20-20 cycle calculations, custom intervals, persistence, strict/flexible/postpone modes, live break extend/shrink, delayed D-Bus MPRIS pause/resume, player exit mid-break, non-MPRIS mute fallback & selective unmute, idle/lock/suspend clock-jump handling, midnight rollover, analytics, crash recovery, markup sanitization, single-instance locking, and AF_UNIX streaming.
@@ -248,7 +249,17 @@ Automated coverage includes: 20-20-20 cycle calculations, custom intervals, pers
 
 ```text
 omarchy-eyecare/
-├── assets/banner.svg              # Custom vector header with orb & typography
+├── manifest.json                  # Omarchy plugin manifest (service + overlay + bar-widget)
+├── preview.png                    # Marketplace preview (dashboard + animated break orb)
+├── Service.qml                    # Stream bridge, IdleMonitor, watchdog, IPC
+├── BarWidget.qml                  # Minimal bar glyph + countdown
+├── Dashboard.qml                  # Side-anchored control panel
+├── BreakOverlay.qml               # Blurred-wallpaper animated breathing orb
+├── Theme.js / Format.js           # High-contrast theme tokens & helpers
+├── components/                    # CapsuleSlider, ToggleTile, KeyCap, Charts…
+├── tabs/                          # NowTab, StatsTab, MoreTab
+├── i18n/en.json                   # Translations catalog
+├── assets/                        # banner.svg & dashboard.png
 ├── backend/                       # Python systemd daemon (SQLite WAL + IPC)
 │   ├── config.py                  # XDG paths, defaults, clamping, sanitization
 │   ├── daemon.py                  # Main event loop & signal handling
@@ -259,16 +270,6 @@ omarchy-eyecare/
 │   ├── server.py                  # AF_UNIX JSON-RPC & push stream server
 │   └── system.py                  # Hyprland, logind sleep, & lock detection
 ├── cli/eyecare                    # Command-line interface
-├── plugin/                        # Omarchy shell QML plugin (no symlinks)
-│   ├── manifest.json              # service + overlay + bar-widget
-│   ├── Service.qml                # Stream bridge, IdleMonitor, watchdog, IPC
-│   ├── BarWidget.qml              # Minimal bar glyph + countdown
-│   ├── Dashboard.qml              # Side-anchored control panel
-│   ├── BreakOverlay.qml           # Blurred-wallpaper animated breathing orb
-│   ├── Theme.js / Format.js       # High-contrast theme tokens & helpers
-│   ├── components/                # CapsuleSlider, ToggleTile, KeyCap, Charts…
-│   ├── tabs/                      # NowTab, StatsTab, MoreTab
-│   └── i18n/en.json               # Translations catalog
 ├── systemd/omarchy-eyecare.service
 ├── tests/test_eyecare.py          # 16 automated unittest checks
 ├── docs/                          # Full guides (install, user, config, dev)

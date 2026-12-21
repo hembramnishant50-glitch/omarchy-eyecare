@@ -12,8 +12,8 @@ Column {
   property var p: Theme.palette("omarchy", null)
   signal requestConfirm(string title, string message, string actionKey)
 
-  readonly property var s: (service && service.state && service.state.settings)
-    ? service.state.settings : ({})
+  readonly property var s: (service && service.eyeState && service.eyeState.settings)
+    ? service.eyeState.settings : ({})
   readonly property var players: (service && service.mediaPlayers) ? service.mediaPlayers : []
 
   function patch(obj) {
