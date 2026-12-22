@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
+import subprocess
 import tempfile
 import time
 import unittest
@@ -635,6 +637,141 @@ class TestServerAndSingleInstance(EyeCareTestBase):
         finally:
             server.stop()
             lock1.release()
+
+    def test_stalled_subscriber_does_not_block_engine_or_shutdown(self) -> None:
+        import threading
+
+        server = EyeCareServer(
+            self.paths.socket_file,
+            self.engine,
+            max_subscriber_buffer_bytes=8192,
+            subscriber_write_timeout=0.2,
+            initial_write_timeout=0.5,
+        )
+        server.start()
+        stalled = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        healthy = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        stop_reader = threading.Event()
+        saw_paused = threading.Event()
+        try:
+            stalled.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            stalled.settimeout(2.0)
+            stalled.connect(str(self.paths.socket_file))
+            stalled.sendall(b'{"cmd":"subscribe"}\n')
+
+            healthy.settimeout(0.5)
+            healthy.connect(str(self.paths.socket_file))
+            healthy.sendall(b'{"cmd":"subscribe"}\n')
+            # Drain initial snapshot on healthy subscriber
+            h_buf = healthy.recv(65536)
+            self.assertIn(b'"event":"state"', h_buf)
+
+            def _drain_healthy() -> None:
+                acc = b""
+                while not stop_reader.is_set():
+                    try:
+                        chunk = healthy.recv(65536)
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    acc += chunk
+                    while b"\n" in acc:
+                        line, acc = acc.split(b"\n", 1)
+                        if b'"phase":"paused"' in line:
+                            saw_paused.set()
+
+            reader = threading.Thread(target=_drain_healthy, daemon=True)
+            reader.start()
+
+            # Wait briefly for both subscribers to register
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline:
+                with server._sub_lock:
+                    if len(server._subscribers) == 2:
+                        break
+                time.sleep(0.01)
+            with server._sub_lock:
+                self.assertEqual(len(server._subscribers), 2)
+
+            # Flood broadcasts while `stalled` never reads and `healthy` drains continuously
+            start = time.monotonic()
+            base_state = self.engine.get_state()
+            base_state["padding"] = "x" * 2048
+            for i in range(250):
+                base_state["seq"] = i + 100
+                server._broadcast_state(base_state)
+                time.sleep(0.002)
+            elapsed = time.monotonic() - start
+            self.assertLess(elapsed, 2.0, f"broadcast loop blocked for {elapsed:.2f}s")
+
+            # Stalled subscriber should be dropped while healthy remains connected
+            deadline = time.monotonic() + 1.5
+            while time.monotonic() < deadline:
+                with server._sub_lock:
+                    if len(server._subscribers) == 1:
+                        break
+                time.sleep(0.02)
+            with server._sub_lock:
+                self.assertEqual(len(server._subscribers), 1)
+
+            # Engine RPC pause still works immediately and healthy subscriber receives it
+            rpc = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            rpc.settimeout(1.0)
+            rpc.connect(str(self.paths.socket_file))
+            rpc.sendall(b'{"cmd":"pause"}\n')
+            resp = json.loads(rpc.recv(65536).decode("utf-8").splitlines()[0])
+            rpc.close()
+            self.assertTrue(resp["ok"])
+            self.assertEqual(resp["data"]["phase"], "paused")
+
+            self.assertTrue(saw_paused.wait(timeout=1.5))
+
+            # Shutdown completes promptly even with stalled socket open
+            stop_start = time.monotonic()
+            server.stop()
+            self.assertLess(time.monotonic() - stop_start, 1.0)
+        finally:
+            stop_reader.set()
+            stalled.close()
+            healthy.close()
+            server.stop()
+
+
+class TestPluginPackagingAndCli(unittest.TestCase):
+    REPO_ROOT = Path(__file__).resolve().parent.parent
+
+    def test_no_shell_install_scripts_remain(self) -> None:
+        sh_files = [
+            p for p in self.REPO_ROOT.rglob("*.sh") if ".git" not in p.parts
+        ]
+        self.assertEqual(sh_files, [], f"unexpected shell scripts: {sh_files}")
+        self.assertTrue((self.REPO_ROOT / "manifest.json").is_file())
+        self.assertFalse((self.REPO_ROOT / "systemd").exists())
+
+    def test_cli_runs_directly_from_plugin_dir(self) -> None:
+        cli = self.REPO_ROOT / "cli" / "eyecare"
+        res_help = subprocess.run(
+            ["python3", "-B", str(cli), "--help"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(res_help.returncode, 0, res_help.stderr)
+        self.assertIn("daemon", res_help.stdout)
+
+        res_un = subprocess.run(
+            ["python3", "-B", str(cli), "uninstall"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(res_un.returncode, 0, res_un.stderr)
+        self.assertIn("omarchy plugin remove io.github.hembramnishant50-glitch.omarchy-eyecare", res_un.stdout)
 
 
 if __name__ == "__main__":

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import json
 import logging
 import os
 import socket
 import threading
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +19,19 @@ from .engine import EyeCareEngine
 log = logging.getLogger("eyecare.server")
 
 MAX_REQUEST_BYTES = 64 * 1024
+MAX_SUBSCRIBER_BUFFER_BYTES = 128 * 1024
+SUBSCRIBER_WRITE_TIMEOUT = 1.0
+INITIAL_WRITE_TIMEOUT = 1.0
+
+
+@dataclass
+class _Subscriber:
+    """Non-blocking push subscriber with bounded unsent buffer."""
+
+    conn: socket.socket
+    pending: bytearray = field(default_factory=bytearray)
+    stalled_since: float | None = None
+    closed: bool = False
 
 
 class SingleInstanceLock:
@@ -51,14 +67,27 @@ class SingleInstanceLock:
 class EyeCareServer:
     """Newline-delimited JSON RPC and streaming server over AF_UNIX."""
 
-    def __init__(self, socket_path: Path, engine: EyeCareEngine):
+    def __init__(
+        self,
+        socket_path: Path,
+        engine: EyeCareEngine,
+        *,
+        max_subscriber_buffer_bytes: int = MAX_SUBSCRIBER_BUFFER_BYTES,
+        subscriber_write_timeout: float = SUBSCRIBER_WRITE_TIMEOUT,
+        initial_write_timeout: float = INITIAL_WRITE_TIMEOUT,
+    ):
         self.socket_path = Path(socket_path)
         self.engine = engine
+        self._max_sub_buffer = max(1024, int(max_subscriber_buffer_bytes))
+        self._sub_write_timeout = max(0.05, float(subscriber_write_timeout))
+        self._initial_write_timeout = max(0.05, float(initial_write_timeout))
         self._sock: socket.socket | None = None
         self._stop = threading.Event()
+        self._wake = threading.Event()
         self._accept_thread: threading.Thread | None = None
+        self._broadcast_thread: threading.Thread | None = None
         self._sub_lock = threading.Lock()
-        self._subscribers: list[socket.socket] = []
+        self._subscribers: list[_Subscriber] = []
         self.engine.add_listener(self._broadcast_state)
 
     def start(self) -> None:
@@ -74,52 +103,140 @@ class EyeCareServer:
         sock.listen(16)
         sock.settimeout(0.5)
         self._sock = sock
+        self._stop.clear()
+        self._wake.clear()
+        self._broadcast_thread = threading.Thread(target=self._broadcast_loop, name="eyecare-broadcast", daemon=True)
+        self._broadcast_thread.start()
         self._accept_thread = threading.Thread(target=self._accept_loop, name="eyecare-ipc", daemon=True)
         self._accept_thread.start()
         log.info("IPC socket listening on %s", self.socket_path)
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
         self.engine.remove_listener(self._broadcast_state)
-        with self._sub_lock:
-            for conn in self._subscribers:
-                try:
-                    conn.close()
-                except OSError:
-                    pass
-            self._subscribers.clear()
         if self._sock is not None:
             try:
                 self._sock.close()
             except OSError:
                 pass
             self._sock = None
+        with self._sub_lock:
+            to_close = list(self._subscribers)
+            self._subscribers.clear()
+        for sub in to_close:
+            self._close_subscriber(sub)
+        if self._broadcast_thread is not None:
+            self._broadcast_thread.join(timeout=2.0)
+            self._broadcast_thread = None
         if self._accept_thread is not None:
             self._accept_thread.join(timeout=2.0)
+            self._accept_thread = None
         try:
             if self.socket_path.exists():
                 self.socket_path.unlink()
         except OSError:
             pass
 
+    @staticmethod
+    def _close_subscriber(sub: _Subscriber) -> None:
+        sub.closed = True
+        sub.pending.clear()
+        try:
+            sub.conn.close()
+        except OSError:
+            pass
+
     def _broadcast_state(self, snapshot: dict[str, Any]) -> None:
+        """Enqueue state update without doing blocking socket I/O in engine callback."""
+        if self._stop.is_set():
+            return
         payload = (json.dumps({"event": "state", "data": snapshot}, separators=(",", ":")) + "\n").encode("utf-8")
-        dead: list[socket.socket] = []
+        dropped: list[_Subscriber] = []
         with self._sub_lock:
-            for conn in self._subscribers:
-                try:
-                    conn.sendall(payload)
-                except OSError:
-                    dead.append(conn)
-            for conn in dead:
-                try:
-                    self._subscribers.remove(conn)
-                except ValueError:
-                    pass
-                try:
-                    conn.close()
-                except OSError:
-                    pass
+            if not self._subscribers:
+                return
+            keep: list[_Subscriber] = []
+            for sub in self._subscribers:
+                if sub.closed:
+                    dropped.append(sub)
+                    continue
+                if len(sub.pending) + len(payload) > self._max_sub_buffer:
+                    log.debug("Dropping slow subscriber (pending buffer exceeded %d bytes)", self._max_sub_buffer)
+                    dropped.append(sub)
+                    continue
+                sub.pending.extend(payload)
+                keep.append(sub)
+            self._subscribers = keep
+        for sub in dropped:
+            self._close_subscriber(sub)
+        self._wake.set()
+
+    def _flush_subscribers(self) -> bool:
+        """Attempt non-blocking writes for all subscribers; return True if any data remains."""
+        now = time.monotonic()
+        has_pending = False
+        dropped: list[_Subscriber] = []
+
+        with self._sub_lock:
+            keep: list[_Subscriber] = []
+            for sub in self._subscribers:
+                if sub.closed:
+                    dropped.append(sub)
+                    continue
+                if not sub.pending:
+                    keep.append(sub)
+                    continue
+
+                dead = False
+                while sub.pending:
+                    try:
+                        sent = sub.conn.send(sub.pending)
+                    except BlockingIOError:
+                        if sub.stalled_since is None:
+                            sub.stalled_since = now
+                        elif (now - sub.stalled_since) >= self._sub_write_timeout:
+                            log.debug("Dropping stalled subscriber after %.2fs", now - sub.stalled_since)
+                            dead = True
+                        break
+                    except OSError as exc:
+                        if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                            if sub.stalled_since is None:
+                                sub.stalled_since = now
+                            elif (now - sub.stalled_since) >= self._sub_write_timeout:
+                                log.debug("Dropping stalled subscriber after %.2fs", now - sub.stalled_since)
+                                dead = True
+                            break
+                        dead = True
+                        break
+                    if sent <= 0:
+                        dead = True
+                        break
+                    del sub.pending[:sent]
+                    sub.stalled_since = None
+
+                if dead:
+                    dropped.append(sub)
+                else:
+                    if sub.pending:
+                        has_pending = True
+                    keep.append(sub)
+            self._subscribers = keep
+
+        for sub in dropped:
+            self._close_subscriber(sub)
+        return has_pending
+
+    def _broadcast_loop(self) -> None:
+        while not self._stop.is_set():
+            self._wake.clear()
+            has_pending = self._flush_subscribers()
+            if self._stop.is_set():
+                break
+            if has_pending:
+                self._wake.wait(timeout=min(0.1, self._sub_write_timeout / 4.0))
+            else:
+                self._wake.wait()
 
     def _accept_loop(self) -> None:
         while not self._stop.is_set() and self._sock is not None:
@@ -153,12 +270,20 @@ class EyeCareServer:
             args = req.get("args") if isinstance(req.get("args"), dict) else {}
 
             if cmd == "subscribe":
-                # Keep socket open and push initial state + live updates
-                conn.settimeout(None)
-                initial = json.dumps({"event": "state", "data": self.engine.get_state()}, separators=(",", ":")) + "\n"
-                conn.sendall(initial.encode("utf-8"))
+                initial = (
+                    json.dumps({"event": "state", "data": self.engine.get_state()}, separators=(",", ":")) + "\n"
+                ).encode("utf-8")
+                conn.settimeout(self._initial_write_timeout)
+                conn.sendall(initial)
+                conn.setblocking(False)
+                sub = _Subscriber(conn=conn)
+                registered = False
                 with self._sub_lock:
-                    self._subscribers.append(conn)
+                    if not self._stop.is_set():
+                        self._subscribers.append(sub)
+                        registered = True
+                if not registered:
+                    self._close_subscriber(sub)
                 return
 
             result = self._dispatch(cmd, args)

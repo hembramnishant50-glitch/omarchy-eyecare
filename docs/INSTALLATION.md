@@ -1,36 +1,50 @@
 # Installation Guide
 
-## Prerequisites
+No install scripts (`.sh`) or manual systemd units are required. Omarchy manages the plugin directly from Git, and `Service.qml` runs the bundled Python backend daemon automatically inside your session.
 
-Omarchy Linux with:
-- Hyprland (Wayland)
-- `omarchy-shell` / Quickshell
-- `python3` with stdlib `sqlite3`, `dbus-python`, and PyGObject (`gi`)
-- `systemd --user`
-- Optional: `pw-play` or `paplay` for subtle sound cues
+## 1. Install Runtime Requirements
 
-## Install
+On Omarchy / Arch Linux:
 
 ```bash
-cd /home/nishant/Work/omarchy-eyecare
-./install.sh
+sudo pacman -S --needed python python-dbus python-gobject libpulse pipewire-audio sound-theme-freedesktop
 ```
 
-What `install.sh` installs (without modifying unrelated Omarchy configs):
-1. Backend daemon → `~/.local/share/omarchy-eyecare/app/backend/`
-2. CLI command → `~/.local/bin/eyecare`
-3. Omarchy shell plugin → `~/.config/omarchy/plugins/io.github.hembramnishant50-glitch.omarchy-eyecare/` (validated via `omarchy plugin validate`)
-4. Systemd user service → `~/.config/systemd/user/omarchy-eyecare.service` (enabled and started)
-5. Enables `io.github.hembramnishant50-glitch.omarchy-eyecare` in `omarchy-shell` and places the bar widget in the `right` section.
+What each package provides:
+- `python` — core backend daemon and CLI (`sqlite3` stdlib)
+- `python-dbus` — MPRIS media pause/resume, desktop notifications, and `systemd-logind` sleep integration
+- `python-gobject` — GLib main loop for `systemd-logind` `PrepareForSleep`
+- `libpulse` *(optional)* — `pactl` mute fallback for non-MPRIS audio streams
+- `pipewire-audio` & `sound-theme-freedesktop` *(optional)* — gentle break sound cues via `pw-play`
+
+## 2. Add & Enable the Plugin
+
+```bash
+omarchy plugin add https://github.com/hembramnishant50-glitch/omarchy-eyecare.git --enable
+```
+
+This clones the plugin to `~/.config/omarchy/plugins/io.github.hembramnishant50-glitch.omarchy-eyecare/`, validates `manifest.json`, enables the service and bar widget, and starts EyeCare automatically.
+
+## 3. Optional: Put `eyecare` CLI on Your `PATH`
+
+```bash
+ln -s ~/.config/omarchy/plugins/io.github.hembramnishant50-glitch.omarchy-eyecare/cli/eyecare ~/.local/bin/eyecare
+```
+
+## Update
+
+```bash
+omarchy plugin update io.github.hembramnishant50-glitch.omarchy-eyecare
+```
 
 ## Uninstall
 
-Keep history and settings:
 ```bash
-eyecare uninstall
+omarchy plugin remove io.github.hembramnishant50-glitch.omarchy-eyecare
 ```
 
-Remove everything including SQLite database and configuration:
+To also remove saved SQLite history, logs, and config:
+
 ```bash
-eyecare uninstall --purge
+rm -rf ~/.local/share/omarchy-eyecare ~/.config/omarchy-eyecare ~/.local/bin/eyecare
 ```

@@ -2,11 +2,10 @@
 
 ## Project Structure
 
-- `backend/` — Python 3 daemon, SQLite WAL database, state machine, MPRIS, D-Bus notifications, Hyprland/logind integration, and AF_UNIX JSON-RPC/stream server.
-- Root (`manifest.json`, `*.qml`, `*.js`, `components/`, `tabs/`, `i18n/`, `preview.png`) — Omarchy shell QML plugin with no symlinks (Marketplace-ready layout).
-- `cli/eyecare` — CLI communicating over `$XDG_RUNTIME_DIR/omarchy-eyecare.sock` (`0600`).
-- `systemd/omarchy-eyecare.service` — User service unit.
-- `tests/` — Automated stdlib `unittest` suite covering timers, modes, MPRIS, idle/lock/suspend, midnight rollover, SQLite recovery, sanitization, and socket streaming.
+- `backend/` — Python 3 daemon, SQLite WAL database, state machine, MPRIS, D-Bus notifications, Hyprland/logind integration, and non-blocking AF_UNIX JSON-RPC/stream server.
+- Root (`manifest.json`, `*.qml`, `*.js`, `components/`, `tabs/`, `i18n/`, `preview.png`) — Omarchy shell QML plugin with no symlinks or shell install scripts.
+- `cli/eyecare` — Self-contained CLI and foreground daemon launcher (`python3 -B cli/eyecare daemon`) communicating over `$XDG_RUNTIME_DIR/omarchy-eyecare.sock` (`0600`).
+- `tests/` — Automated stdlib `unittest` suite covering timers, modes, MPRIS, non-MPRIS mute recovery, idle/lock/suspend, midnight rollover, SQLite recovery, sanitization, non-blocking socket streaming, and plugin packaging.
 
 ## Running Tests
 

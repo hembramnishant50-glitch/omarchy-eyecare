@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -15,13 +16,29 @@ from typing import Any
 
 UNIT_NAME = "omarchy-eyecare.service"
 PLUGIN_ID = "io.github.hembramnishant50-glitch.omarchy-eyecare"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _runtime_dir() -> Path:
+    rt = os.environ.get("XDG_RUNTIME_DIR")
+    if rt and os.path.isdir(rt):
+        return Path(rt)
+    return Path(f"/tmp/omarchy-eyecare-{os.getuid()}")
 
 
 def _socket_path() -> Path:
-    rt = os.environ.get("XDG_RUNTIME_DIR")
-    if rt and os.path.isdir(rt):
-        return Path(rt) / "omarchy-eyecare.sock"
-    return Path(f"/tmp/omarchy-eyecare-{os.getuid()}") / "omarchy-eyecare.sock"
+    return _runtime_dir() / "omarchy-eyecare.sock"
+
+
+def _lock_path() -> Path:
+    return _runtime_dir() / "omarchy-eyecare.lock"
+
+
+def _has_systemd_unit() -> bool:
+    if not shutil.which("systemctl"):
+        return False
+    unit_file = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / "systemd" / "user" / UNIT_NAME
+    return unit_file.is_file()
 
 
 def _rpc(cmd: str, args: dict[str, Any] | None = None, timeout: float = 4.0) -> dict[str, Any]:
@@ -56,6 +73,78 @@ def _fmt_dur(sec: int) -> str:
     if h > 0:
         return f"{h}h {m:02d}m {s:02d}s"
     return f"{m:02d}:{s:02d}"
+
+
+def _run_daemon() -> int:
+    root_str = str(REPO_ROOT)
+    if root_str not in sys.path:
+        sys.path.insert(0, root_str)
+    from backend.daemon import main as daemon_main
+
+    return daemon_main()
+
+
+def _read_daemon_pid() -> int | None:
+    lock_file = _lock_path()
+    if not lock_file.is_file():
+        return None
+    try:
+        pid = int(lock_file.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    if pid <= 1:
+        return None
+    try:
+        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    if "eyecare" not in cmdline and "backend.daemon" not in cmdline:
+        return None
+    return pid
+
+
+def _start_daemon() -> int:
+    if _has_systemd_unit():
+        return subprocess.run(["systemctl", "--user", "start", UNIT_NAME], check=False).returncode
+    if _read_daemon_pid() is not None:
+        print("Omarchy EyeCare daemon is already running.")
+        return 0
+    subprocess.Popen(
+        [sys.executable, "-B", str(Path(__file__).resolve()), "daemon"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline:
+        if _socket_path().exists():
+            print("Omarchy EyeCare daemon started.")
+            return 0
+        time.sleep(0.05)
+    print("eyecare: daemon started, waiting for socket...", file=sys.stderr)
+    return 0
+
+
+def _stop_daemon() -> int:
+    if _has_systemd_unit():
+        return subprocess.run(["systemctl", "--user", "stop", UNIT_NAME], check=False).returncode
+    pid = _read_daemon_pid()
+    if pid is None:
+        print("Omarchy EyeCare daemon is not running.")
+        return 0
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return 0
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline:
+        if _read_daemon_pid() is None:
+            print("Omarchy EyeCare daemon stopped.")
+            return 0
+        time.sleep(0.05)
+    print("eyecare: daemon did not exit within 3s.", file=sys.stderr)
+    return 1
 
 
 def _watch() -> int:
@@ -98,31 +187,23 @@ def _summon(tab: str) -> int:
     return proc.returncode
 
 
-def _systemctl(action: str) -> int:
-    proc = subprocess.run(["systemctl", "--user", action, UNIT_NAME], check=False)
-    return proc.returncode
-
-
-def _uninstall(purge: bool) -> int:
-    script = Path.home() / ".local" / "share" / "omarchy-eyecare" / "app" / "uninstall.sh"
-    if not script.is_file():
-        print("eyecare: uninstall.sh not found", file=sys.stderr)
-        return 1
-    cmd = ["bash", str(script)]
-    if purge:
-        cmd.append("--purge")
-    return subprocess.run(cmd, check=False).returncode
+def _uninstall_help() -> int:
+    print(f"Remove the plugin with:\n  omarchy plugin remove {PLUGIN_ID}")
+    print("Optional: remove saved history & config:")
+    print("  rm -rf ~/.local/share/omarchy-eyecare ~/.config/omarchy-eyecare")
+    return 0
 
 
 def main(argv: list[str]) -> int:
     if len(argv) < 2 or argv[1] in ("-h", "--help", "help"):
         print(
-            """Usage: eyecare <command> [args]
+            f"""Usage: eyecare <command> [args]
 
 Service:
-  start                Start the EyeCare background service
-  stop                 Stop the EyeCare background service
-  restart              Restart the EyeCare background service
+  daemon               Run the EyeCare background daemon in the foreground
+  start                Start the EyeCare background daemon
+  stop                 Stop the EyeCare background daemon
+  restart              Restart the EyeCare background daemon
   status [--json]      Show live EyeCare timer and statistics
 
 Interface:
@@ -137,6 +218,7 @@ Controls:
   toggle-pause         Toggle pause/resume
   skip                 Skip current or next break
   postpone [seconds]   Postpone break (flexible mode)
+  extend-break <sec>   Extend or shrink an active break
   restart-timer        Restart the work countdown
   media                List detected MPRIS media sessions
   media-pause          Pause active media now (MPRIS + optional mute fallback)
@@ -148,7 +230,7 @@ Controls:
   reset-today          Reset today's statistics
   clear-history        Delete all historical statistics
   watch                Stream state updates (used by QML service)
-  uninstall [--purge]  Remove Omarchy EyeCare cleanly"""
+  uninstall            Show the Omarchy command to remove this plugin"""
         )
         return 0
 
@@ -156,12 +238,15 @@ Controls:
     rest = argv[2:]
 
     try:
+        if cmd == "daemon":
+            return _run_daemon()
         if cmd == "start":
-            return _systemctl("start")
+            return _start_daemon()
         if cmd == "stop":
-            return _systemctl("stop")
+            return _stop_daemon()
         if cmd == "restart":
-            return _systemctl("restart")
+            _stop_daemon()
+            return _start_daemon()
         if cmd == "watch":
             return _watch()
         if cmd == "dashboard":
@@ -171,7 +256,7 @@ Controls:
         if cmd == "settings":
             return _summon("settings")
         if cmd == "uninstall":
-            return _uninstall("--purge" in rest)
+            return _uninstall_help()
 
         if cmd == "status":
             data = _rpc("status")

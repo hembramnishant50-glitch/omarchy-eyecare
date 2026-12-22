@@ -5,17 +5,25 @@ import Quickshell.Wayland
 import qs.Commons
 
 // Long-lived Omarchy EyeCare shell service.
-// Connects to the Python systemd daemon over `eyecare watch` (AF_UNIX stream),
-// falls back to runtime state file, queues analytics/media queries safely,
-// reports Wayland IdleMonitor transitions, hosts the multi-monitor BreakOverlay
-// with daemon-death auto-dismiss watchdog, and exposes IPC for the CLI.
+// Runs the bundled Python backend daemon directly from the plugin folder (no
+// install script or systemd unit required), connects over `cli/eyecare watch`
+// (AF_UNIX stream), queues analytics/media queries safely, reports Wayland
+// IdleMonitor transitions, hosts the multi-monitor BreakOverlay with
+// daemon-death auto-dismiss watchdog, and exposes IPC for the CLI.
 Item {
   id: root
 
   property var shell: null
   property var manifest: null
 
-  readonly property string cliBin: Quickshell.env("HOME") + "/.local/bin/eyecare"
+  readonly property string pluginDir: {
+    var u = String(Qt.resolvedUrl("."))
+    if (u.indexOf("file://") === 0) u = u.slice(7)
+    u = decodeURIComponent(u)
+    return u.replace(/\/+$/, "")
+  }
+  readonly property string pythonBin: "python3"
+  readonly property string cliBin: pluginDir + "/cli/eyecare"
 
   property bool connected: false
   property real lastHeartbeatMs: 0
@@ -109,10 +117,37 @@ Item {
     onTriggered: root.toastVisible = false
   }
 
+  // Managed foreground daemon (only launched when no daemon is already connected)
+  Process {
+    id: daemonProc
+    command: [root.pythonBin, "-B", root.cliBin, "daemon"]
+    running: false
+
+    onExited: function(exitCode) {
+      if (exitCode !== 0 && !root.connected) {
+        daemonStartTimer.interval = 2000
+        daemonStartTimer.restart()
+      }
+    }
+  }
+
+  Timer {
+    id: daemonStartTimer
+    interval: 800
+    repeat: false
+    onTriggered: {
+      if (!root.connected && !daemonProc.running) {
+        daemonProc.running = true
+      }
+    }
+  }
+
+  Component.onCompleted: daemonStartTimer.start()
+
   // Persistent stream bridge to daemon AF_UNIX socket
   Process {
     id: watchProc
-    command: [root.cliBin, "watch"]
+    command: [root.pythonBin, "-B", root.cliBin, "watch"]
     running: true
 
     stdout: SplitParser {
@@ -187,7 +222,7 @@ Item {
   }
 
   function sendCommand(cmd, jsonArg, feedbackMsg) {
-    var argv = [root.cliBin, String(cmd)]
+    var argv = [root.pythonBin, "-B", root.cliBin, String(cmd)]
     if (jsonArg !== null && jsonArg !== undefined) {
       argv.push(typeof jsonArg === "string" ? jsonArg : JSON.stringify(jsonArg))
     }
@@ -288,7 +323,7 @@ Item {
   }
 
   function _runAnalytics(rangeKey, startIso, endIso) {
-    var args = [root.cliBin, "analytics", "--json", "--range", String(rangeKey || "7d")]
+    var args = [root.pythonBin, "-B", root.cliBin, "analytics", "--json", "--range", String(rangeKey || "7d")]
     if (rangeKey === "custom" && startIso && endIso) {
       args.push("--start", String(startIso), "--end", String(endIso))
     }
@@ -308,7 +343,7 @@ Item {
   // MPRIS Media player detector for Settings view
   Process {
     id: mediaProc
-    command: [root.cliBin, "media"]
+    command: [root.pythonBin, "-B", root.cliBin, "media"]
     stdout: StdioCollector {
       id: mediaCollector
       onStreamFinished: {

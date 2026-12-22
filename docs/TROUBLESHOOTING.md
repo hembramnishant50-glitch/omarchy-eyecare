@@ -1,10 +1,10 @@
 # Troubleshooting
 
 ## Service not running
+`Service.qml` starts the bundled Python daemon automatically when the plugin is enabled. Check its status or run it manually:
 ```bash
-systemctl --user status omarchy-eyecare.service
-journalctl --user -u omarchy-eyecare.service -n 50 --no-pager
-eyecare start
+python3 -B ~/.config/omarchy/plugins/io.github.hembramnishant50-glitch.omarchy-eyecare/cli/eyecare status
+python3 -B ~/.config/omarchy/plugins/io.github.hembramnishant50-glitch.omarchy-eyecare/cli/eyecare start
 ```
 Log file: `~/.local/share/omarchy-eyecare/eyecare.log`
 
@@ -13,6 +13,11 @@ Log file: `~/.local/share/omarchy-eyecare/eyecare.log`
 omarchy plugin validate ~/.config/omarchy/plugins/io.github.hembramnishant50-glitch.omarchy-eyecare
 omarchy-shell shell reloadPlugins
 omarchy bar put io.github.hembramnishant50-glitch.omarchy-eyecare --section right
+```
+
+## Missing Python D-Bus / audio dependencies
+```bash
+sudo pacman -S --needed python python-dbus python-gobject libpulse pipewire-audio sound-theme-freedesktop
 ```
 
 ## Stuck break overlay

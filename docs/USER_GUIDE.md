@@ -2,27 +2,31 @@
 
 ## Bar Widget
 
-- **Green dot**: Working normally (live countdown shown).
-- **Yellow dot**: Break approaching (warning window).
-- **Blue/Accent dot**: Currently on an eye break.
-- **Grey dot**: Paused, idle, session locked, sleeping, or outside working schedule.
+Displays a minimal eye glyph + tabular countdown (`󰈈 18:42`):
+- **Normal color**: Working normally.
+- **Warning color**: Break approaching (warning window).
+- **Urgent color**: Currently on an eye break.
+- **Dimmed**: Paused, idle, session locked, sleeping, or outside working schedule.
 
 ### Mouse Actions
-- **Left click**: Open quick-action popup card (goal ring, start break, pause/resume, skip, restart timer, open dashboard, settings).
-- **Right click**: Open the full EyeCare dashboard directly.
-- **Middle click**: Toggle pause/resume monitoring.
+- **Left click**: Toggle the side-anchored EyeCare panel (`Now` / `Stats` / `More`).
+- **Right click**: Pause / resume monitoring.
+- **Middle click**: Start a break immediately.
 
 ## Break Overlay
 
-When a break starts (Strict or Flexible mode with Auto-Lock enabled):
-- Full-screen break interface appears on all connected monitors.
+When a break starts (Strict or Flexible mode with Overlay enabled):
+- Full-screen blurred break interface appears on all connected monitors.
 - Follow the 20-20-20 rule: look at something approximately 20 feet away until the countdown finishes.
-- **Flexible mode** offers Postpone and Skip buttons (or press `Esc`).
+- **Up / Down arrows**: Extend or shrink the active break by 20s (never below the base duration).
+- **Flexible mode** lets you skip with `Esc` or the Skip button.
 - **Emergency recovery**: press **`Ctrl+Alt+Shift+Esc`** at any time to immediately exit the break overlay. If the background daemon stops or crashes, the overlay auto-dismisses within 8 seconds.
 
-## Dashboard Shortcuts
+## Panel Shortcuts
 
-- `Esc`: Close dashboard (or dismiss confirmation modal).
-- `Ctrl+1`: Today tab
-- `Ctrl+2`: Analytics tab
-- `Ctrl+3`: Settings tab
+- `Esc`: Close panel (or dismiss confirmation modal).
+- `Ctrl+1` / `Ctrl+2` / `Ctrl+3`: Switch to `Now` / `Stats` / `More`.
+- `p` / `b` / `s`: Pause-resume / Start break / Skip break.
+- `i` / `m` / `a`: Toggle idle pause / strict mode / sound.
+- `+` / `-`: Focus cycle `±5 min`.
+- `]` / `[`: Break length `±5 sec`.

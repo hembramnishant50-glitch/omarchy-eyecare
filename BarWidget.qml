@@ -20,7 +20,13 @@ BarWidget {
   property int breakRemaining: -1
   property bool manualPaused: false
 
-  readonly property string cliBin: Quickshell.env("HOME") + "/.local/bin/eyecare"
+  readonly property string pluginDir: {
+    var u = String(Qt.resolvedUrl("."))
+    if (u.indexOf("file://") === 0) u = u.slice(7)
+    u = decodeURIComponent(u)
+    return u.replace(/\/+$/, "")
+  }
+  readonly property string cliBin: pluginDir + "/cli/eyecare"
   readonly property string runtimeStatePath: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp/omarchy-eyecare") + "/omarchy-eyecare-state.json"
 
   readonly property var eyeService: (bar && bar.shell && typeof bar.shell.serviceFor === "function")
@@ -88,7 +94,7 @@ BarWidget {
   }
 
   function runCli(cmd) {
-    Quickshell.execDetached([root.cliBin, String(cmd)])
+    Quickshell.execDetached(["python3", "-B", root.cliBin, String(cmd)])
   }
 
   function togglePanel() {

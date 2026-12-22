@@ -257,14 +257,6 @@ Column {
       }
       ToggleRow {
         width: parent.width
-        title: "Start at login"
-        subtitle: "systemd user service"
-        checked: root.s.startup_enabled !== false
-        textColor: root.p.fg; mutedColor: root.p.muted; accentColor: root.p.accent; trackOffColor: root.p.track; hoverColor: root.p.cardHover
-        onToggled: function(v) { root.patch({ startup_enabled: v }) }
-      }
-      ToggleRow {
-        width: parent.width
         title: "Working schedule"
         subtitle: (root.s.schedule_start || "09:00") + " – " + (root.s.schedule_end || "18:00")
         checked: !!root.s.schedule_enabled

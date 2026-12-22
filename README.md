@@ -11,7 +11,7 @@
   <a href="#-installation"><img src="https://img.shields.io/badge/Omarchy-Linux-7aa2f7?style=for-the-badge&logo=archlinux&logoColor=white" alt="Omarchy Linux"/></a>
   <a href="#-architecture"><img src="https://img.shields.io/badge/Hyprland-Wayland-56b6c2?style=for-the-badge&logo=wayland&logoColor=white" alt="Hyprland Wayland"/></a>
   <a href="#-features"><img src="https://img.shields.io/badge/Quickshell-QML-ad8ee6?style=for-the-badge&logo=qt&logoColor=white" alt="Quickshell QML"/></a>
-  <a href="#-testing"><img src="https://img.shields.io/badge/Tests-16%20Passing-78d99c?style=for-the-badge&logo=pytest&logoColor=111318" alt="16 Passing Tests"/></a>
+  <a href="#-testing"><img src="https://img.shields.io/badge/Tests-24%20Passing-78d99c?style=for-the-badge&logo=pytest&logoColor=111318" alt="24 Passing Tests"/></a>
   <a href="#-license"><img src="https://img.shields.io/badge/License-MIT-e0af68?style=for-the-badge" alt="MIT License"/></a>
 </p>
 
@@ -70,7 +70,7 @@ flowchart LR
         BO["BreakOverlay.qml\nBlurred Orb Sanctuary"]
     end
 
-    subgraph Daemon["systemd --user (Python 3)"]
+    subgraph Daemon["Managed Python 3 Daemon (launched by Service.qml)"]
         ENG["engine.py\nTimer & State Machine"]
         MED["media.py\nMPRIS + pactl Fallback"]
         NOT["notifier.py\nD-Bus + pw-play"]
@@ -90,36 +90,38 @@ flowchart LR
 
 ## 🚀 Installation
 
-### Prerequisites
+No `.sh` install scripts or manual systemd setup required — Omarchy manages the plugin directly from Git, and `Service.qml` launches the bundled Python daemon automatically inside your session.
 
-- **Omarchy Linux** (Hyprland on Wayland + `omarchy-shell` / Quickshell)
-- `python3` with stdlib `sqlite3`, `dbus-python`, and PyGObject (`gi`)
-- `systemd --user`
-- Optional: `pactl` (PipeWire/PulseAudio mute fallback) and `pw-play` / `paplay` (chimes)
-
-### Quick Install
+### 1. Install Requirements
 
 ```bash
-git clone https://github.com/hembramnishant50-glitch/omarchy-eyecare.git
-cd omarchy-eyecare
-./install.sh
+sudo pacman -S --needed python python-dbus python-gobject libpulse pipewire-audio sound-theme-freedesktop
 ```
 
-What `install.sh` does (without modifying unrelated Omarchy configs):
+*(Required: `python`. Recommended for MPRIS, notifications, and sleep detection: `python-dbus`, `python-gobject`. Optional for mute fallback and chimes: `libpulse`, `pipewire-audio`, `sound-theme-freedesktop`.)*
 
-1. Installs the Python daemon to `~/.local/share/omarchy-eyecare/app/`
-2. Installs the `eyecare` CLI to `~/.local/bin/eyecare`
-3. Copies the validated plugin (no symlinks) to `~/.config/omarchy/plugins/io.github.hembramnishant50-glitch.omarchy-eyecare/`
-4. Registers and starts `omarchy-eyecare.service` under `systemd --user`
-5. Enables `io.github.hembramnishant50-glitch.omarchy-eyecare` in `omarchy-shell` and places the widget on the **right** bar section
+### 2. Add & Enable Plugin
+
+```bash
+omarchy plugin add https://github.com/hembramnishant50-glitch/omarchy-eyecare.git --enable
+```
 
 > Move it anytime with `omarchy bar move io.github.hembramnishant50-glitch.omarchy-eyecare --section left` — the popup panel automatically anchors beneath the new side.
 
-### Uninstall
+### 3. Optional: Add `eyecare` CLI to `PATH`
 
 ```bash
-eyecare uninstall           # Keeps your SQLite history & config
-eyecare uninstall --purge   # Removes everything including database & config
+ln -s ~/.config/omarchy/plugins/io.github.hembramnishant50-glitch.omarchy-eyecare/cli/eyecare ~/.local/bin/eyecare
+```
+
+### Update & Uninstall
+
+```bash
+omarchy plugin update io.github.hembramnishant50-glitch.omarchy-eyecare
+omarchy plugin remove io.github.hembramnishant50-glitch.omarchy-eyecare
+
+# Optional: remove saved SQLite history, config, and CLI symlink
+rm -rf ~/.local/share/omarchy-eyecare ~/.config/omarchy-eyecare ~/.local/bin/eyecare
 ```
 
 ---
@@ -201,7 +203,7 @@ eyecare analytics --json --range 7d|30d|today|yesterday|custom [--start YYYY-MM-
 eyecare set-json '{"work_duration":1200,"break_duration":20,"overlay_opacity":84}'
 eyecare reset-today
 eyecare clear-history
-eyecare uninstall [--purge]
+eyecare uninstall                  # Prints the omarchy plugin remove command
 ```
 
 ---
@@ -260,21 +262,18 @@ omarchy-eyecare/
 ├── tabs/                          # NowTab, StatsTab, MoreTab
 ├── i18n/en.json                   # Translations catalog
 ├── assets/                        # banner.svg & dashboard.png
-├── backend/                       # Python systemd daemon (SQLite WAL + IPC)
+├── backend/                       # Python daemon (SQLite WAL + non-blocking IPC)
 │   ├── config.py                  # XDG paths, defaults, clamping, sanitization
 │   ├── daemon.py                  # Main event loop & signal handling
 │   ├── database.py                # Event-derived stats & crash recovery
 │   ├── engine.py                  # Timer & state machine
 │   ├── media.py                   # MPRIS + PipeWire/PulseAudio mute fallback
 │   ├── notifier.py                # D-Bus notifications & audio cues
-│   ├── server.py                  # AF_UNIX JSON-RPC & push stream server
+│   ├── server.py                  # Non-blocking AF_UNIX JSON-RPC & push stream server
 │   └── system.py                  # Hyprland, logind sleep, & lock detection
-├── cli/eyecare                    # Command-line interface
-├── systemd/omarchy-eyecare.service
-├── tests/test_eyecare.py          # 16 automated unittest checks
-├── docs/                          # Full guides (install, user, config, dev)
-├── install.sh
-└── uninstall.sh
+├── cli/eyecare                    # Self-contained CLI & daemon launcher
+├── tests/test_eyecare.py          # 24 automated unittest checks
+└── docs/                          # Full guides (install, user, config, dev)
 ```
 
 ---
