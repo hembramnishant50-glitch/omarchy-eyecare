@@ -21,8 +21,8 @@
 </p>
 
 <p>
-  <a href="#-features">Features</a> &nbsp;•&nbsp;
   <a href="#-installation">Installation</a> &nbsp;•&nbsp;
+  <a href="#-features">Features</a> &nbsp;•&nbsp;
   <a href="#-interface--controls">Interface</a> &nbsp;•&nbsp;
   <a href="#-media-control">Media Control</a> &nbsp;•&nbsp;
   <a href="#-cli-reference">CLI</a> &nbsp;•&nbsp;
@@ -40,6 +40,44 @@
   <br/>
   <sub><em>GPU-blurred breathing-orb break sanctuary &amp; side-anchored control panel following your live Omarchy theme (<code>20m · 20s</code>)</em></sub>
 </div>
+
+---
+
+## 🚀 Installation
+
+No `.sh` install scripts or manual systemd setup required — Omarchy manages the plugin directly from Git, and `Service.qml` launches the bundled Python daemon automatically inside your session.
+
+### 1. Install Requirements
+
+```bash
+sudo pacman -S --needed python python-dbus python-gobject libpulse pipewire-audio sound-theme-freedesktop
+```
+
+*(Required: `python`. Recommended for MPRIS, notifications, and sleep detection: `python-dbus`, `python-gobject`. Optional for mute fallback and chimes: `libpulse`, `pipewire-audio`, `sound-theme-freedesktop`.)*
+
+### 2. Add & Enable Plugin
+
+```bash
+omarchy plugin add https://github.com/hembramnishant50-glitch/omarchy-eyecare.git --enable
+```
+
+> Move it anytime with `omarchy bar move io.github.hembramnishant50-glitch.omarchy-eyecare --section left` — the popup panel automatically anchors beneath the new side.
+
+### 3. Optional: Add `eyecare` CLI to `PATH`
+
+```bash
+ln -s ~/.config/omarchy/plugins/io.github.hembramnishant50-glitch.omarchy-eyecare/cli/eyecare ~/.local/bin/eyecare
+```
+
+### Update & Uninstall
+
+```bash
+omarchy plugin update io.github.hembramnishant50-glitch.omarchy-eyecare
+omarchy plugin remove io.github.hembramnishant50-glitch.omarchy-eyecare
+
+# Optional: remove saved SQLite history, config, and CLI symlink
+rm -rf ~/.local/share/omarchy-eyecare ~/.config/omarchy-eyecare ~/.local/bin/eyecare
+```
 
 ---
 
@@ -84,44 +122,6 @@ flowchart LR
     DB --> SV
     BW --> DB
     ENG --- MED & NOT & SYS & SQL
-```
-
----
-
-## 🚀 Installation
-
-No `.sh` install scripts or manual systemd setup required — Omarchy manages the plugin directly from Git, and `Service.qml` launches the bundled Python daemon automatically inside your session.
-
-### 1. Install Requirements
-
-```bash
-sudo pacman -S --needed python python-dbus python-gobject libpulse pipewire-audio sound-theme-freedesktop
-```
-
-*(Required: `python`. Recommended for MPRIS, notifications, and sleep detection: `python-dbus`, `python-gobject`. Optional for mute fallback and chimes: `libpulse`, `pipewire-audio`, `sound-theme-freedesktop`.)*
-
-### 2. Add & Enable Plugin
-
-```bash
-omarchy plugin add https://github.com/hembramnishant50-glitch/omarchy-eyecare.git --enable
-```
-
-> Move it anytime with `omarchy bar move io.github.hembramnishant50-glitch.omarchy-eyecare --section left` — the popup panel automatically anchors beneath the new side.
-
-### 3. Optional: Add `eyecare` CLI to `PATH`
-
-```bash
-ln -s ~/.config/omarchy/plugins/io.github.hembramnishant50-glitch.omarchy-eyecare/cli/eyecare ~/.local/bin/eyecare
-```
-
-### Update & Uninstall
-
-```bash
-omarchy plugin update io.github.hembramnishant50-glitch.omarchy-eyecare
-omarchy plugin remove io.github.hembramnishant50-glitch.omarchy-eyecare
-
-# Optional: remove saved SQLite history, config, and CLI symlink
-rm -rf ~/.local/share/omarchy-eyecare ~/.config/omarchy-eyecare ~/.local/bin/eyecare
 ```
 
 ---
