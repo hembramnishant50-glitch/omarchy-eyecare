@@ -19,7 +19,10 @@ from .engine import EyeCareEngine
 log = logging.getLogger("eyecare.server")
 
 MAX_REQUEST_BYTES = 64 * 1024
+MAX_ACTIVE_CLIENTS = 32
+MAX_SUBSCRIBERS = 16
 MAX_SUBSCRIBER_BUFFER_BYTES = 128 * 1024
+MAX_TOTAL_SUBSCRIBER_BUFFER_BYTES = 1024 * 1024
 SUBSCRIBER_WRITE_TIMEOUT = 1.0
 INITIAL_WRITE_TIMEOUT = 1.0
 
@@ -72,13 +75,19 @@ class EyeCareServer:
         socket_path: Path,
         engine: EyeCareEngine,
         *,
+        max_active_clients: int = MAX_ACTIVE_CLIENTS,
+        max_subscribers: int = MAX_SUBSCRIBERS,
         max_subscriber_buffer_bytes: int = MAX_SUBSCRIBER_BUFFER_BYTES,
+        max_total_subscriber_buffer_bytes: int = MAX_TOTAL_SUBSCRIBER_BUFFER_BYTES,
         subscriber_write_timeout: float = SUBSCRIBER_WRITE_TIMEOUT,
         initial_write_timeout: float = INITIAL_WRITE_TIMEOUT,
     ):
         self.socket_path = Path(socket_path)
         self.engine = engine
+        self._max_active_clients = max(1, int(max_active_clients))
+        self._max_subscribers = max(1, int(max_subscribers))
         self._max_sub_buffer = max(1024, int(max_subscriber_buffer_bytes))
+        self._max_total_sub_buffer = max(self._max_sub_buffer, int(max_total_subscriber_buffer_bytes))
         self._sub_write_timeout = max(0.05, float(subscriber_write_timeout))
         self._initial_write_timeout = max(0.05, float(initial_write_timeout))
         self._sock: socket.socket | None = None
@@ -86,7 +95,10 @@ class EyeCareServer:
         self._wake = threading.Event()
         self._accept_thread: threading.Thread | None = None
         self._broadcast_thread: threading.Thread | None = None
+        self._client_lock = threading.Lock()
+        self._active_clients = 0
         self._sub_lock = threading.Lock()
+        self._pending_subscribers = 0
         self._subscribers: list[_Subscriber] = []
         self.engine.add_listener(self._broadcast_state)
 
@@ -147,11 +159,34 @@ class EyeCareServer:
         except OSError:
             pass
 
+    @staticmethod
+    def _reject_connection(conn: socket.socket, message: str) -> None:
+        """Send a best-effort non-blocking error reply and close the socket."""
+        try:
+            conn.setblocking(False)
+            payload = (json.dumps({"ok": False, "error": message}, separators=(",", ":")) + "\n").encode("utf-8")
+            conn.send(payload)
+        except OSError:
+            pass
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
     def _broadcast_state(self, snapshot: dict[str, Any]) -> None:
         """Enqueue state update without doing blocking socket I/O in engine callback."""
         if self._stop.is_set():
             return
         payload = (json.dumps({"event": "state", "data": snapshot}, separators=(",", ":")) + "\n").encode("utf-8")
+        if len(payload) > self._max_sub_buffer or len(payload) > self._max_total_sub_buffer:
+            log.warning(
+                "Skipping state broadcast of %d bytes (exceeds buffer limit %d/%d)",
+                len(payload),
+                self._max_sub_buffer,
+                self._max_total_sub_buffer,
+            )
+            return
         dropped: list[_Subscriber] = []
         with self._sub_lock:
             if not self._subscribers:
@@ -165,12 +200,28 @@ class EyeCareServer:
                     log.debug("Dropping slow subscriber (pending buffer exceeded %d bytes)", self._max_sub_buffer)
                     dropped.append(sub)
                     continue
-                sub.pending.extend(payload)
                 keep.append(sub)
+
+            total_pending = sum(len(s.pending) for s in keep)
+            while keep and (total_pending + len(keep) * len(payload) > self._max_total_sub_buffer):
+                # Evict the subscriber with the largest backlog first (oldest on ties)
+                worst_idx = max(range(len(keep)), key=lambda i: (len(keep[i].pending), -i))
+                victim = keep.pop(worst_idx)
+                total_pending -= len(victim.pending)
+                log.debug(
+                    "Dropping subscriber to enforce aggregate buffer ceiling (%d bytes)",
+                    self._max_total_sub_buffer,
+                )
+                dropped.append(victim)
+
+            for sub in keep:
+                sub.pending.extend(payload)
             self._subscribers = keep
+            should_wake = bool(keep)
         for sub in dropped:
             self._close_subscriber(sub)
-        self._wake.set()
+        if should_wake:
+            self._wake.set()
 
     def _flush_subscribers(self) -> bool:
         """Attempt non-blocking writes for all subscribers; return True if any data remains."""
@@ -246,8 +297,24 @@ class EyeCareServer:
                 continue
             except OSError:
                 break
-            t = threading.Thread(target=self._handle_client, args=(conn,), daemon=True)
-            t.start()
+            with self._client_lock:
+                if self._active_clients >= self._max_active_clients:
+                    reject = True
+                else:
+                    self._active_clients += 1
+                    reject = False
+            if reject:
+                log.debug("Rejecting client connection (active limit %d reached)", self._max_active_clients)
+                self._reject_connection(conn, "too many concurrent connections")
+                continue
+            try:
+                t = threading.Thread(target=self._handle_client, args=(conn,), daemon=True)
+                t.start()
+            except Exception as exc:
+                log.debug("Failed to start client thread: %s", exc)
+                with self._client_lock:
+                    self._active_clients -= 1
+                self._reject_connection(conn, "server busy")
 
     def _handle_client(self, conn: socket.socket) -> None:
         try:
@@ -270,21 +337,44 @@ class EyeCareServer:
             args = req.get("args") if isinstance(req.get("args"), dict) else {}
 
             if cmd == "subscribe":
-                initial = (
-                    json.dumps({"event": "state", "data": self.engine.get_state()}, separators=(",", ":")) + "\n"
-                ).encode("utf-8")
-                conn.settimeout(self._initial_write_timeout)
-                conn.sendall(initial)
-                conn.setblocking(False)
-                sub = _Subscriber(conn=conn)
-                registered = False
-                with self._sub_lock:
-                    if not self._stop.is_set():
-                        self._subscribers.append(sub)
-                        registered = True
-                if not registered:
-                    self._close_subscriber(sub)
-                return
+                pending_reserved = False
+                sub: _Subscriber | None = None
+                try:
+                    with self._sub_lock:
+                        if self._stop.is_set():
+                            conn.close()
+                            return
+                        if len(self._subscribers) + self._pending_subscribers >= self._max_subscribers:
+                            raise RuntimeError(f"too many subscribers (max {self._max_subscribers})")
+                        self._pending_subscribers += 1
+                        pending_reserved = True
+
+                    initial = (
+                        json.dumps({"event": "state", "data": self.engine.get_state()}, separators=(",", ":")) + "\n"
+                    ).encode("utf-8")
+                    conn.settimeout(self._initial_write_timeout)
+                    conn.sendall(initial)
+                    conn.setblocking(False)
+                    sub = _Subscriber(conn=conn)
+                    registered = False
+                    with self._sub_lock:
+                        if pending_reserved:
+                            self._pending_subscribers -= 1
+                            pending_reserved = False
+                        if not self._stop.is_set() and len(self._subscribers) < self._max_subscribers:
+                            self._subscribers.append(sub)
+                            registered = True
+                    if not registered:
+                        self._close_subscriber(sub)
+                    return
+                except Exception:
+                    if sub is not None:
+                        self._close_subscriber(sub)
+                    raise
+                finally:
+                    if pending_reserved:
+                        with self._sub_lock:
+                            self._pending_subscribers -= 1
 
             result = self._dispatch(cmd, args)
             resp = json.dumps({"ok": True, "data": result}, separators=(",", ":")) + "\n"
@@ -292,6 +382,7 @@ class EyeCareServer:
             conn.close()
         except Exception as exc:
             try:
+                conn.settimeout(self._initial_write_timeout)
                 err = json.dumps({"ok": False, "error": str(exc)}, separators=(",", ":")) + "\n"
                 conn.sendall(err.encode("utf-8"))
             except OSError:
@@ -300,6 +391,9 @@ class EyeCareServer:
                 conn.close()
             except OSError:
                 pass
+        finally:
+            with self._client_lock:
+                self._active_clients -= 1
 
     def _dispatch(self, cmd: str, args: dict[str, Any]) -> Any:
         if cmd == "status" or cmd == "ping":

@@ -739,6 +739,162 @@ class TestServerAndSingleInstance(EyeCareTestBase):
             healthy.close()
             server.stop()
 
+    def test_subscriber_limit_enforced(self) -> None:
+        server = EyeCareServer(self.paths.socket_file, self.engine, max_subscribers=2)
+        server.start()
+        subs: list[socket.socket] = []
+        extra = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        replacement = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            for _ in range(2):
+                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                s.settimeout(2.0)
+                s.connect(str(self.paths.socket_file))
+                s.sendall(b'{"cmd":"subscribe"}\n')
+                line = s.recv(65536).decode("utf-8").splitlines()[0]
+                self.assertEqual(json.loads(line)["event"], "state")
+                subs.append(s)
+
+            # Wait for both subscribers to be registered
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline:
+                with server._sub_lock:
+                    if len(server._subscribers) == 2:
+                        break
+                time.sleep(0.01)
+            with server._sub_lock:
+                self.assertEqual(len(server._subscribers), 2)
+
+            # Third subscriber is rejected cleanly without replacing existing ones
+            extra.settimeout(2.0)
+            extra.connect(str(self.paths.socket_file))
+            extra.sendall(b'{"cmd":"subscribe"}\n')
+            resp = json.loads(extra.recv(65536).decode("utf-8").splitlines()[0])
+            self.assertFalse(resp["ok"])
+            self.assertIn("too many subscribers", resp["error"])
+            with server._sub_lock:
+                self.assertEqual(len(server._subscribers), 2)
+
+            # Closing one subscriber frees a slot once the next broadcast detects EOF
+            subs.pop(0).close()
+            deadline = time.monotonic() + 1.5
+            while time.monotonic() < deadline:
+                server._broadcast_state(self.engine.get_state())
+                with server._sub_lock:
+                    if len(server._subscribers) == 1:
+                        break
+                time.sleep(0.02)
+            with server._sub_lock:
+                self.assertEqual(len(server._subscribers), 1)
+
+            replacement.settimeout(2.0)
+            replacement.connect(str(self.paths.socket_file))
+            replacement.sendall(b'{"cmd":"subscribe"}\n')
+            line = replacement.recv(65536).decode("utf-8").splitlines()[0]
+            self.assertEqual(json.loads(line)["event"], "state")
+        finally:
+            for s in subs:
+                s.close()
+            extra.close()
+            replacement.close()
+            server.stop()
+
+    def test_active_client_limit_enforced(self) -> None:
+        server = EyeCareServer(self.paths.socket_file, self.engine, max_active_clients=2)
+        server.start()
+        holders: list[socket.socket] = []
+        overflow = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        ok_client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            for _ in range(2):
+                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                s.settimeout(2.0)
+                s.connect(str(self.paths.socket_file))
+                holders.append(s)
+
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline:
+                with server._client_lock:
+                    if server._active_clients == 2:
+                        break
+                time.sleep(0.01)
+            with server._client_lock:
+                self.assertEqual(server._active_clients, 2)
+
+            # Third concurrent client is rejected immediately without blocking
+            start = time.monotonic()
+            overflow.settimeout(1.0)
+            overflow.connect(str(self.paths.socket_file))
+            resp = json.loads(overflow.recv(65536).decode("utf-8").splitlines()[0])
+            self.assertLess(time.monotonic() - start, 0.5)
+            self.assertFalse(resp["ok"])
+            self.assertIn("too many concurrent connections", resp["error"])
+
+            # Releasing holders allows normal RPC again
+            for s in holders:
+                s.close()
+            holders.clear()
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline:
+                with server._client_lock:
+                    if server._active_clients == 0:
+                        break
+                time.sleep(0.01)
+            with server._client_lock:
+                self.assertEqual(server._active_clients, 0)
+
+            ok_client.settimeout(2.0)
+            ok_client.connect(str(self.paths.socket_file))
+            ok_client.sendall(b'{"cmd":"status"}\n')
+            resp_ok = json.loads(ok_client.recv(65536).decode("utf-8").splitlines()[0])
+            self.assertTrue(resp_ok["ok"])
+        finally:
+            for s in holders:
+                s.close()
+            overflow.close()
+            ok_client.close()
+            server.stop()
+
+    def test_aggregate_subscriber_buffer_limit_evicts_largest_backlog(self) -> None:
+        from backend.server import _Subscriber
+
+        server = EyeCareServer(
+            self.paths.socket_file,
+            self.engine,
+            max_subscribers=4,
+            max_subscriber_buffer_bytes=16384,
+            max_total_subscriber_buffer_bytes=20000,
+        )
+        # Prevent background flush loop from draining pre-filled buffers during the assertion
+        server._stop.clear()
+        pairs: list[tuple[socket.socket, socket.socket]] = [socket.socketpair() for _ in range(3)]
+        try:
+            slow_a = _Subscriber(conn=pairs[0][0], pending=bytearray(b"a" * 8000))
+            slow_b = _Subscriber(conn=pairs[1][0], pending=bytearray(b"b" * 7000))
+            healthy = _Subscriber(conn=pairs[2][0], pending=bytearray())
+            with server._sub_lock:
+                server._subscribers = [slow_a, slow_b, healthy]
+
+            payload_state = self.engine.get_state()
+            payload_state["padding"] = "x" * 3500
+            server._broadcast_state(payload_state)
+
+            with server._sub_lock:
+                remaining = list(server._subscribers)
+                total_pending = sum(len(s.pending) for s in remaining)
+
+            self.assertLessEqual(total_pending, 20000)
+            self.assertIn(healthy, remaining)
+            self.assertTrue(slow_a.closed)
+            self.assertFalse(slow_b.closed)
+            self.assertGreater(len(healthy.pending), 0)
+            self.assertEqual(len(remaining), 2)
+        finally:
+            for a, b in pairs:
+                a.close()
+                b.close()
+            server.stop()
+
 
 class TestPluginPackagingAndCli(unittest.TestCase):
     REPO_ROOT = Path(__file__).resolve().parent.parent
